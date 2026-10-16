@@ -96,3 +96,12 @@ export function resolveSource(song: Song): ResolvedSource | undefined {
     qualityKey
   }
 }
+
+export function isSongLocal(songId: string): boolean {
+  return localFileURL(songId) !== undefined || streamCache.contains(songId)
+}
+
+export function getLocalAudioURL(songId: string): string | undefined {
+  return localFileURL(songId) ?? streamCache.cachedFileURL(songId)
+}
+

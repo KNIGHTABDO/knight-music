@@ -1,9 +1,17 @@
-// Stream cache: manages local caching of streamed songs and LRU eviction.
+// Stream cache: manages local caching of streamed songs, LRU eviction, and playback transfers tracking.
 import { db } from '../library/db'
 import { settings } from '../support/settings'
 import { log } from '../support/log'
 import { errorMessage } from '../support/toasts'
 import type { Song } from '../api/models'
+import { localFileURL } from '../downloads/downloads'
+import { useApp } from '@/app/appModel'
+import {
+  addPlaybackTransfer,
+  removePlaybackTransfer,
+  setPlaybackTransferUrgent,
+  updatePlaybackTransferProgress
+} from './transfers'
 
 export interface CachedSongEntry {
   songId: string
@@ -15,9 +23,12 @@ export interface CachedSongEntry {
 
 interface CacheJob {
   songId: string
+  title: string
+  artist?: string
   suffix: string
   url: string
   quality?: string
+  urgent?: boolean
 }
 
 class StreamCacheManager {
@@ -26,7 +37,23 @@ class StreamCacheManager {
   private isProcessing = false
   private activeJobId: string | null = null
   private inFlightSongIds = new Set<string>()
+  private jobIdToSongId = new Map<string, string>()
   private initialized = false
+
+  constructor() {
+    this.setupProgressListener()
+  }
+
+  private setupProgressListener(): void {
+    if (typeof window !== 'undefined' && window.km?.files?.onProgress) {
+      window.km.files.onProgress((jobId, received, total) => {
+        const songId = this.jobIdToSongId.get(jobId)
+        if (songId) {
+          updatePlaybackTransferProgress(songId, received, total)
+        }
+      })
+    }
+  }
 
   async init(): Promise<void> {
     try {
@@ -49,6 +76,10 @@ class StreamCacheManager {
 
   contains(songId: string): boolean {
     return this.index.has(songId)
+  }
+
+  isLocal(songId: string): boolean {
+    return this.contains(songId) || localFileURL(songId) !== undefined
   }
 
   cachedFileURL(songId: string): string | undefined {
@@ -78,6 +109,9 @@ class StreamCacheManager {
     return { format, maxBitRate: Number.isFinite(rate) ? rate : undefined }
   }
 
+  /**
+   * Caches a song in the background when played.
+   */
   maybeCache(song: Song, streamUrl: string, qualityKey?: string): void {
     const limitMB = settings().streamCacheLimitMB
     if (limitMB <= 0) return
@@ -86,14 +120,88 @@ class StreamCacheManager {
     const suffix = song.suffix || 'mp3'
     const job: CacheJob = {
       songId: song.id,
+      title: song.title,
+      artist: song.artist ?? undefined,
       suffix,
       url: streamUrl,
-      quality: qualityKey
+      quality: qualityKey,
+      urgent: false
     }
 
     this.inFlightSongIds.add(song.id)
     this.queue.push(job)
+
+    addPlaybackTransfer({
+      songId: song.id,
+      title: song.title,
+      artist: song.artist ?? undefined,
+      receivedBytes: 0,
+      totalBytes: 0,
+      urgent: false
+    })
+
     void this.processQueue()
+  }
+
+  /**
+   * Prioritizes fetching a song so it is local before AutoMix transition.
+   * If urgent = true, marks it urgent in the transfers store and moves to front of queue.
+   */
+  prioritize(song: Song, url?: string, quality?: string, urgent = true): boolean {
+    if (this.isLocal(song.id)) {
+      return true
+    }
+
+    if (this.inFlightSongIds.has(song.id)) {
+      if (urgent) {
+        setPlaybackTransferUrgent(song.id, true)
+        const qIdx = this.queue.findIndex((j) => j.songId === song.id)
+        if (qIdx > 0) {
+          const [job] = this.queue.splice(qIdx, 1)
+          job.urgent = true
+          this.queue.unshift(job)
+        }
+      }
+      return false
+    }
+
+    let streamUrl = url
+    let qualityKey = quality
+    if (!streamUrl) {
+      const client = useApp.getState().client
+      if (!client) return false
+      const s = settings()
+      const maxBitRate = s.maxBitRate > 0 ? s.maxBitRate : undefined
+      const format = s.format ? s.format : undefined
+      qualityKey = maxBitRate ? `${format ?? 'mp3'}@${maxBitRate}` : 'raw'
+      streamUrl = client.streamURL(song.id, maxBitRate, format)
+    }
+
+    const suffix = song.suffix || 'mp3'
+    const job: CacheJob = {
+      songId: song.id,
+      title: song.title,
+      artist: song.artist ?? undefined,
+      suffix,
+      url: streamUrl,
+      quality: qualityKey,
+      urgent
+    }
+
+    this.inFlightSongIds.add(song.id)
+    this.queue.unshift(job)
+
+    addPlaybackTransfer({
+      songId: song.id,
+      title: song.title,
+      artist: song.artist ?? undefined,
+      receivedBytes: 0,
+      totalBytes: 0,
+      urgent
+    })
+
+    void this.processQueue()
+    return false
   }
 
   private async processQueue(): Promise<void> {
@@ -110,6 +218,7 @@ class StreamCacheManager {
         const rel = `cache/${job.songId}.${job.suffix}`
         const jobId = `cache-${job.songId}-${Date.now()}`
         this.activeJobId = jobId
+        this.jobIdToSongId.set(jobId, job.songId)
 
         try {
           const bytes = await window.km.files.download(job.url, rel, jobId)
@@ -145,8 +254,10 @@ class StreamCacheManager {
         } catch (e) {
           log.error(`Background cache download failed for ${job.songId}: ${errorMessage(e)}`, 'playback')
         } finally {
+          this.jobIdToSongId.delete(jobId)
           this.activeJobId = null
           this.inFlightSongIds.delete(job.songId)
+          removePlaybackTransfer(job.songId)
         }
       }
     } finally {
@@ -215,8 +326,13 @@ class StreamCacheManager {
       }
     }
 
+    for (const job of this.queue) {
+      removePlaybackTransfer(job.songId)
+    }
+
     this.queue = []
     this.inFlightSongIds.clear()
+    this.jobIdToSongId.clear()
 
     const entries = Array.from(this.index.values())
     for (const entry of entries) {
