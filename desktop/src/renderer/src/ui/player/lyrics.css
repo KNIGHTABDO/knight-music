@@ -1,0 +1,199 @@
+/* Styles for Lyrics viewer and sync adjuster tools */
+
+.lyrics-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ── Top-right sync toggle glass capsule ── */
+.lyrics-sync-top {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 20;
+}
+
+.lyrics-sync-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  font-family: inherit;
+  color: rgba(255, 255, 255, 0.85);
+  transition: color 0.2s, transform 0.15s var(--snappy);
+}
+
+.lyrics-sync-badge-btn:hover {
+  color: #fff;
+}
+
+.lyrics-sync-badge-btn.active,
+.lyrics-sync-badge-btn.has-offset {
+  color: var(--accent);
+}
+
+.lyrics-sync-badge-btn:active {
+  transform: scale(0.95);
+}
+
+/* ── Floating sync bottom panel ── */
+.lyrics-sync-bottom-panel {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  animation: banner-spring-in 0.3s var(--spring);
+}
+
+.lyrics-sync-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.lyrics-sync-hint-accent {
+  color: var(--accent);
+}
+
+.lyrics-sync-hint-dot {
+  opacity: 0.35;
+}
+
+.lyrics-sync-hint-sub {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.lyrics-sync-controls-capsule {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.lyrics-sync-btn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.lyrics-sync-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--accent);
+}
+
+.lyrics-sync-btn:active {
+  transform: scale(0.94);
+}
+
+.lyrics-sync-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+  pointer-events: none;
+}
+
+.lyrics-sync-offset-display {
+  min-width: 60px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  color: var(--accent);
+}
+
+.lyrics-sync-offset-display.in-sync {
+  color: var(--label-2);
+}
+
+.lyrics-sync-divider {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.18);
+  margin: 0 4px;
+}
+
+.lyrics-sync-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.lyrics-sync-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+/* ── Inline "Synced" badge ── */
+.lyrics-synced-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+  animation: banner-spring-in 0.2s var(--spring);
+}
+
+/* ── Synced line item ── */
+.lyrics-line-row {
+  display: flex;
+  align-items: baseline;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 6px 0;
+  width: 100%;
+  font-family: inherit;
+  transition: color 0.3s ease, filter 0.3s ease, transform 0.25s var(--spring);
+}
+
+.lyrics-line-text {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.lyrics-mode-sync .lyrics-line-row {
+  cursor: crosshair;
+}

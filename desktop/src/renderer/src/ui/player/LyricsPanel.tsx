@@ -1,24 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Check, Info, Loader2, SlidersHorizontal, X } from 'lucide-react'
+import type { Song, StructuredLyrics } from '@/core/api/models'
 import { fetchLyrics } from '@/core/lyrics/lyrics'
 import { lyricsOffsetStore, useLyricsOffsetStore } from '@/core/lyrics/lyricsOffsetStore'
 import { LyricsTimeline } from '@/core/lyrics/lyricsTimeline'
 import { player, usePlayer } from '@/core/playback/playerEngine'
-import type { Song, StructuredLyrics } from '@/core/api/models'
+import { toast } from '@/core/support/toasts'
+import { trackGlassPointer } from '../design/GlassFilters'
+import './lyrics.css'
 
 interface Props {
   song: Song
 }
 
 /**
- * Lyrics viewer panel (port of LyricsView.swift):
- * Fetches structured or fallback lyrics, caches in SQLite,
- * provides synced lyrics auto-scrolling to center with ±0.5s timing offset controls.
+ * Lyrics viewer panel (port of LyricsView.swift + LyricsTimeline.swift + LyricsOffsetStore.swift).
  */
 export function LyricsPanel({ song }: Props) {
   const currentTime = usePlayer((s) => s.currentTime)
   const [lyricsList, setLyricsList] = useState<StructuredLyrics[]>([])
   const [loading, setLoading] = useState(true)
+
+  const [isSyncMode, setIsSyncMode] = useState(false)
+  const [syncedLineIndex, setSyncedLineIndex] = useState<number | null>(null)
+  const [showSyncedToast, setShowSyncedToast] = useState(false)
 
   const userOffset = useLyricsOffsetStore((s) => s.offsets[song.id] ?? 0)
 
@@ -30,6 +35,9 @@ export function LyricsPanel({ song }: Props) {
   useEffect(() => {
     let active = true
     setLoading(true)
+    setIsSyncMode(false)
+    setShowSyncedToast(false)
+    setSyncedLineIndex(null)
 
     void fetchLyrics(song).then((res) => {
       if (active) {
@@ -51,7 +59,7 @@ export function LyricsPanel({ song }: Props) {
   const isSynced = Boolean(selectedLyrics?.synced)
   const lines = selectedLyrics?.line ?? []
 
-  // Precompute start times with user offset
+  // Precompute start times with effective user offset
   const effectiveOffsetMs = lyricsOffsetStore.effectiveOffset(selectedLyrics?.offset, song.id)
   const startTimes = isSynced && selectedLyrics
     ? LyricsTimeline.lineStartTimes(selectedLyrics, effectiveOffsetMs)
@@ -62,16 +70,41 @@ export function LyricsPanel({ song }: Props) {
     ? LyricsTimeline.activeLineIndex(currentPlaybackMs, startTimes)
     : null
 
-  // Auto-scroll active line to center
+  // Function to smooth scroll active line to 1/3 viewport height
+  const scrollToActiveLine = () => {
+    if (!isSynced || activeIndex === null) return
+    const container = scrollBoxRef.current
+    const lineEl = lineRefs.current[activeIndex]
+    if (!container || !lineEl) return
+
+    const containerRect = container.getBoundingClientRect()
+    const lineRect = lineEl.getBoundingClientRect()
+    const relativeLineTop = lineRect.top - containerRect.top + container.scrollTop
+    const targetTop = Math.max(
+      0,
+      relativeLineTop - container.clientHeight / 3 + lineEl.clientHeight / 2
+    )
+
+    container.scrollTo({ top: targetTop, behavior: 'smooth' })
+  }
+
+  // Auto-scroll active line to 1/3 height
   useEffect(() => {
     if (!isSynced || activeIndex === null || isUserScrollingRef.current) return
-    const el = lineRefs.current[activeIndex]
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
+    scrollToActiveLine()
   }, [activeIndex, isSynced])
 
-  const handleUserScroll = () => {
+  // Hide inline "Synced" badge after ~1.5s
+  useEffect(() => {
+    if (!showSyncedToast) return
+    const t = window.setTimeout(() => {
+      setShowSyncedToast(false)
+      setSyncedLineIndex(null)
+    }, 1500)
+    return () => window.clearTimeout(t)
+  }, [showSyncedToast])
+
+  const handleUserInteraction = () => {
     isUserScrollingRef.current = true
     if (scrollTimeoutRef.current) {
       window.clearTimeout(scrollTimeoutRef.current)
@@ -79,49 +112,58 @@ export function LyricsPanel({ song }: Props) {
     // Resume auto-scroll after 3 seconds of user inactivity
     scrollTimeoutRef.current = window.setTimeout(() => {
       isUserScrollingRef.current = false
+      scrollToActiveLine()
     }, 3000)
   }
 
-  const handleLineClick = (startMs?: number) => {
-    if (startMs !== undefined) {
-      player.seek(startMs / 1000)
+  const handleLineClick = (index: number, lineStart?: number) => {
+    if (lineStart === undefined) return
+
+    if (isSyncMode) {
+      // Tap-to-sync: sets offset = line.start - currentPlaybackMs - serverOffset
+      const serverOffset = selectedLyrics?.offset ?? 0
+      const newOffset = lineStart - currentPlaybackMs - serverOffset
+      lyricsOffsetStore.setOffset(song.id, newOffset)
+
+      setSyncedLineIndex(index)
+      setShowSyncedToast(true)
+      toast('Lyrics synced')
+
+      setIsSyncMode(false)
+      isUserScrollingRef.current = false
+      if (scrollTimeoutRef.current) {
+        window.clearTimeout(scrollTimeoutRef.current)
+      }
+
+      window.setTimeout(() => {
+        scrollToActiveLine()
+      }, 50)
+    } else {
+      // Outside sync mode, tapping a line seeks
+      const seekSec = Math.max(0, (lineStart - effectiveOffsetMs) / 1000)
+      player.seek(seekSec)
     }
   }
 
   return (
-    <div className="player-side-panel glass strong" role="region" aria-label="Lyrics">
-      {/* Offset Controls for synced lyrics */}
-      {isSynced && (
-        <div className="lyrics-offset-toolbar">
-          <span className="lyrics-offset-label">
-            {lyricsOffsetStore.formatOffset(userOffset)}
-          </span>
+    <div
+      className={`player-side-panel glass strong lyrics-container${isSyncMode ? ' lyrics-mode-sync' : ''}`}
+      role="region"
+      aria-label="Lyrics"
+    >
+      {/* Top capsule sync badge / button for synced lyrics */}
+      {isSynced && !loading && lines.length > 0 && (
+        <div className="lyrics-sync-top">
           <button
             type="button"
-            className="lyrics-offset-btn"
-            onClick={() => lyricsOffsetStore.adjustOffset(song.id, -500)}
-            title="Lyrics appear 0.5s earlier"
+            className={`lyrics-sync-badge-btn glass capsule interactive${isSyncMode ? ' active' : ''}${userOffset !== 0 ? ' has-offset' : ''}`}
+            onPointerMove={trackGlassPointer}
+            onClick={() => setIsSyncMode(!isSyncMode)}
+            title="Adjust lyrics timing"
           >
-            −0.5s
+            <SlidersHorizontal size={13} strokeWidth={2.2} />
+            <span>{userOffset !== 0 ? lyricsOffsetStore.formatOffset(userOffset) : 'Sync'}</span>
           </button>
-          <button
-            type="button"
-            className="lyrics-offset-btn"
-            onClick={() => lyricsOffsetStore.adjustOffset(song.id, 500)}
-            title="Lyrics appear 0.5s later"
-          >
-            +0.5s
-          </button>
-          {userOffset !== 0 && (
-            <button
-              type="button"
-              className="lyrics-offset-btn"
-              onClick={() => lyricsOffsetStore.resetOffset(song.id)}
-              title="Reset offset to 0"
-            >
-              Reset
-            </button>
-          )}
         </div>
       )}
 
@@ -132,10 +174,29 @@ export function LyricsPanel({ song }: Props) {
       ) : !selectedLyrics || lines.length === 0 ? (
         <div className="lyrics-empty-state">No lyrics available</div>
       ) : isSynced ? (
-        <div ref={scrollBoxRef} className="lyrics-scroll-box" onScroll={handleUserScroll}>
+        <div
+          ref={scrollBoxRef}
+          className="lyrics-scroll-box"
+          onWheel={handleUserInteraction}
+          onPointerDown={handleUserInteraction}
+          onTouchMove={handleUserInteraction}
+          style={{
+            paddingTop: '25vh',
+            paddingBottom: '50vh'
+          }}
+        >
           {lines.map((l, index) => {
             const isActive = index === activeIndex
-            const isPast = activeIndex !== null && index < activeIndex
+            const distance = activeIndex !== null ? Math.abs(index - activeIndex) : 999
+
+            // Blur calculation matching Swift: distance > 2 ? min(distance - 2, 2) : 0 px
+            // Applied only within +/-8 lines of active line
+            let blurRadius = 0
+            if (distance <= 8 && distance > 2) {
+              blurRadius = Math.min(distance - 2, 2)
+            }
+
+            const opacity = isActive ? 1 : 0.45
             const text = l.value.trim() || ' '
 
             return (
@@ -145,19 +206,26 @@ export function LyricsPanel({ song }: Props) {
                   lineRefs.current[index] = node
                 }}
                 type="button"
-                className={`lyric-line-btn${isActive ? ' active' : ''}`}
+                className={`lyric-line-btn lyrics-line-row${isActive ? ' active' : ''}`}
                 style={{
-                  opacity: isActive ? 1 : isPast ? 0.35 : 0.45,
-                  cursor: l.start !== undefined ? 'pointer' : 'default'
+                  opacity,
+                  filter: blurRadius > 0 ? `blur(${blurRadius}px)` : 'none',
+                  cursor: isSyncMode || l.start !== undefined ? 'pointer' : 'default'
                 }}
-                onClick={() => handleLineClick(l.start)}
+                onClick={() => handleLineClick(index, l.start)}
               >
-                {text}
+                <span className="lyrics-line-text">{text}</span>
+                {syncedLineIndex === index && showSyncedToast && (
+                  <span className="lyrics-synced-badge">
+                    <Check size={11} strokeWidth={3} /> Synced
+                  </span>
+                )}
               </button>
             )
           })}
         </div>
       ) : (
+        /* Plain (unsynced) lyrics: no adjuster, no blur, normal scrolling */
         <div className="lyrics-scroll-box">
           {lines.map((l, index) => (
             <div
@@ -172,6 +240,84 @@ export function LyricsPanel({ song }: Props) {
               {l.value || <br />}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Floating bottom sync adjuster panel */}
+      {isSynced && isSyncMode && (
+        <div className="lyrics-sync-bottom-panel">
+          <div className="lyrics-sync-hint glass capsule">
+            <Info size={13} className="lyrics-sync-hint-accent" />
+            <span>Lyrics early? tap +</span>
+            <span className="lyrics-sync-hint-dot">•</span>
+            <span className="lyrics-sync-hint-sub">Tap line to sync</span>
+          </div>
+
+          <div
+            className="lyrics-sync-controls-capsule glass capsule interactive"
+            onPointerMove={trackGlassPointer}
+          >
+            <button
+              type="button"
+              className="lyrics-sync-btn"
+              onClick={() => lyricsOffsetStore.adjustOffset(song.id, -500)}
+              title="Appear 0.5s earlier"
+            >
+              −0.5s
+            </button>
+            <button
+              type="button"
+              className="lyrics-sync-btn"
+              onClick={() => lyricsOffsetStore.adjustOffset(song.id, -100)}
+              title="Appear 0.1s earlier"
+            >
+              −0.1s
+            </button>
+
+            <span
+              className={`lyrics-sync-offset-display${userOffset === 0 ? ' in-sync' : ''}`}
+            >
+              {lyricsOffsetStore.formatOffset(userOffset)}
+            </span>
+
+            <button
+              type="button"
+              className="lyrics-sync-btn"
+              onClick={() => lyricsOffsetStore.adjustOffset(song.id, 100)}
+              title="Appear 0.1s later"
+            >
+              +0.1s
+            </button>
+            <button
+              type="button"
+              className="lyrics-sync-btn"
+              onClick={() => lyricsOffsetStore.adjustOffset(song.id, 500)}
+              title="Appear 0.5s later"
+            >
+              +0.5s
+            </button>
+
+            <div className="lyrics-sync-divider" />
+
+            <button
+              type="button"
+              className="lyrics-sync-btn"
+              onClick={() => lyricsOffsetStore.resetOffset(song.id)}
+              disabled={userOffset === 0}
+              title="Reset offset to 0"
+            >
+              Reset
+            </button>
+
+            <button
+              type="button"
+              className="lyrics-sync-close"
+              onClick={() => setIsSyncMode(false)}
+              aria-label="Close sync adjuster"
+            >
+              <X size={13} strokeWidth={2.5} />
+            </button>
+          </div>
         </div>
       )}
     </div>
