@@ -3,6 +3,8 @@ import { useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, GripVertical, Repeat, Repeat1, Shuffle, Trash2 } from 'lucide-react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { player, useCurrentSong, usePlayer } from '@/core/playback/playerEngine'
+import { useSettings } from '@/core/support/settings'
+import { AutoMixQueueCard } from '../automix/AutoMixQueueCard'
 import type { Song } from '@/core/api/models'
 import { Artwork } from '../design/Artwork'
 
@@ -17,6 +19,7 @@ export function QueuePanel() {
     useShallow((s) => ({ queue: s.queue, index: s.index, shuffleEnabled: s.shuffleEnabled, repeatMode: s.repeatMode }))
   )
   const current = useCurrentSong()
+  const autoMixEnabled = useSettings((s) => s.autoMixEnabled)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
@@ -169,6 +172,7 @@ export function QueuePanel() {
 
         {/* Upcoming Section */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+          {autoMixEnabled && hasUpcoming && <AutoMixQueueCard />}
           <div className="queue-section-heading">Upcoming</div>
 
           {!hasUpcoming ? (

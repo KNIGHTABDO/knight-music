@@ -1,4 +1,6 @@
+import { ChevronRight } from 'lucide-react'
 import { useSettings, updateSettings, type ReplayGainMode } from '@/core/support/settings'
+import { openAutoMixPreview, AutoMixPreview } from '@/ui/automix/AutoMixPreview'
 import { Page } from '../../design/Page'
 import './settings.css'
 
@@ -113,11 +115,22 @@ export function PlaybackPage() {
                 <span className="settings-slider" />
               </label>
             </div>
+            {s.autoMixEnabled && (
+              <button
+                type="button"
+                className="settings-row interactive"
+                onClick={openAutoMixPreview}
+              >
+                <span>See How AutoMix Blends the Next Song</span>
+                <ChevronRight size={16} style={{ opacity: 0.4 }} />
+              </button>
+            )}
           </div>
           <div className="settings-section-footer">
-            Songs blend into each other like a DJ set: tempo and beats are synchronized using analysis computed by your server's AutoMix service. Gapless albums remain unmixed.
+            Songs blend into each other like a DJ set: beats are matched and tempos eased together, using an analysis of your library made by the AutoMix service on your server. Continuous albums stay gapless.
           </div>
         </div>
+        <AutoMixPreview />
 
         {/* Playback Options */}
         <div className="settings-section">

@@ -1,6 +1,6 @@
 // Facade for Knight Music desktop playback engine:
 // Gapless dual-deck Web Audio graph, source resolution, stream caching, ReplayGain,
-// scrobbling, queue persistence, sleep timer, and MPRIS MediaSession integration.
+// scrobbling, queue persistence, sleep timer, MPRIS MediaSession, and AutoMix integration.
 
 import { create } from 'zustand'
 import { useApp } from '@/app/appModel'
@@ -13,6 +13,7 @@ import {
   getDecks,
   getIdleDeck,
   initAudioGraph,
+  resetDeckAutoMix,
   resumeAudioContext,
   setAudioOutputDevice,
   setDeckGain,
@@ -25,6 +26,11 @@ import { streamCache } from './streamCache'
 import { scrobbler } from './scrobbler'
 import { queueStore, restoreQueue } from './queueStore'
 import { sleepTimer, useSleepTimer } from './sleepTimer'
+import {
+  type AutoMixState,
+  mixSession
+} from '../automix/mixSession'
+import type { PlannedMix } from '../automix/plan'
 
 export type RepeatMode = 'off' | 'all' | 'one'
 
@@ -47,6 +53,10 @@ export interface PlayerState {
   radio?: RadioStation
   /** audiooutput deviceId ('' = system default). */
   outputDeviceId: string
+  /** AutoMix state: phase, plan, nextSongId, note */
+  autoMix: AutoMixState
+  /** True during mixing + tail */
+  isAutoMixing: boolean
 }
 
 export const usePlayer = create<PlayerState>(() => ({
@@ -62,7 +72,9 @@ export const usePlayer = create<PlayerState>(() => ({
   shuffleEnabled: false,
   source: 'streaming',
   streamInfo: '',
-  outputDeviceId: localStorage.getItem('outputDeviceId') ?? ''
+  outputDeviceId: localStorage.getItem('outputDeviceId') ?? '',
+  autoMix: { phase: 'idle' },
+  isAutoMixing: false
 }))
 
 export const currentSong = (s: PlayerState = usePlayer.getState()): Song | undefined => s.queue[s.index]
@@ -103,8 +115,71 @@ function isFullyBuffered(el: HTMLAudioElement): boolean {
   return end >= el.duration - 0.5
 }
 
+// Wire mixSession delegate
+mixSession.setDelegate({
+  getActiveElement: () => getActiveDeck(),
+  getIdleElement: () => getIdleDeck(),
+  getCurrentSong: () => currentSong(),
+  getNextCandidate: () => {
+    const s = usePlayer.getState()
+    const nextIdx = computeNextIndex()
+    if (nextIdx >= 0 && s.queue[nextIdx]) {
+      return { song: s.queue[nextIdx], index: nextIdx }
+    }
+    return undefined
+  },
+  isPlaybackActive: () => {
+    const active = getActiveDeck()
+    return !active.paused && active.readyState >= 2
+  },
+  onHandoff: (targetSong, targetIndex) => {
+    const { newActive } = swapDecks()
+    const s = usePlayer.getState()
+    const resolved = resolveSource(targetSong)
+
+    usePlayer.setState({
+      index: targetIndex,
+      currentTime: newActive.currentTime,
+      duration: targetSong.duration ?? (Number.isFinite(newActive.duration) ? newActive.duration : 0),
+      source: resolved?.source ?? 'cached',
+      streamInfo: resolved?.streamInfo ?? '',
+      isPlaying: true,
+      isBuffering: false
+    })
+
+    updateMediaSession(targetSong)
+    scrobbler.end()
+    scrobbler.begin(targetSong)
+    nextPreloaded = false
+    preloadedIndex = -1
+    preloadedResolved = null
+    retryCount = 0
+
+    queueStore.save(
+      {
+        queue: s.queue,
+        originalQueue: s.originalQueue,
+        index: targetIndex,
+        position: newActive.currentTime,
+        repeatMode: s.repeatMode,
+        shuffleEnabled: s.shuffleEnabled
+      },
+      true
+    )
+  },
+  onMixCancelled: (reprepareGapless) => {
+    if (reprepareGapless) {
+      cancelPreload()
+    }
+  },
+  onStateChanged: (autoMix, isAutoMixing) => {
+    usePlayer.setState({ autoMix, isAutoMixing })
+  }
+})
+
 async function load(song: Song, autoplay: boolean, startAt = 0): Promise<void> {
   cancelPreload()
+  mixSession.cancel(false)
   initAudioGraph()
 
   const resolved = resolveSource(song)
@@ -118,6 +193,7 @@ async function load(song: Song, autoplay: boolean, startAt = 0): Promise<void> {
   }
 
   const active = getActiveDeck()
+  resetDeckAutoMix(active)
   active.src = resolved.url
   active.currentTime = Math.max(0, startAt)
 
@@ -153,6 +229,8 @@ async function load(song: Song, autoplay: boolean, startAt = 0): Promise<void> {
     },
     true
   )
+
+  void mixSession.plan()
 }
 
 async function resume(): Promise<void> {
@@ -160,6 +238,7 @@ async function resume(): Promise<void> {
   try {
     await resumeAudioContext()
     await getActiveDeck().play()
+    mixSession.onResume()
   } catch (e) {
     if ((e as DOMException).name === 'AbortError') return
     log.error(`play failed: ${errorMessage(e)}`, 'playback')
@@ -234,6 +313,8 @@ function handleSongEnd(): void {
       },
       true
     )
+
+    void mixSession.plan()
     return
   }
 
@@ -268,6 +349,7 @@ export const player = {
   },
 
   next(): void {
+    mixSession.onNext()
     const nextIdx = computeNextIndex()
     if (nextIdx === -1) {
       const active = getActiveDeck()
@@ -281,6 +363,7 @@ export const player = {
   },
 
   previous(): void {
+    mixSession.onPrevious()
     const { queue, index, repeatMode } = usePlayer.getState()
     if (queue.length === 0) return
     const active = getActiveDeck()
@@ -298,6 +381,7 @@ export const player = {
   jump(to: number): void {
     const { queue } = usePlayer.getState()
     if (!queue[to]) return
+    mixSession.cancel(false)
     usePlayer.setState({ index: to })
     void load(queue[to], true)
   },
@@ -307,6 +391,7 @@ export const player = {
     const active = getActiveDeck()
     active.currentTime = Math.max(0, to)
     usePlayer.setState({ currentTime: active.currentTime })
+    mixSession.onSeek(active.currentTime)
     updatePositionState()
   },
 
@@ -317,6 +402,7 @@ export const player = {
     const queue = [...s.queue.slice(0, at), ...songs, ...s.queue.slice(at)]
     usePlayer.setState({ queue, originalQueue: [...s.originalQueue, ...songs] })
     cancelPreload()
+    mixSession.onQueueChanged()
     toast(next ? 'Playing Next' : 'Added to Queue')
     queueStore.save(
       {
@@ -329,6 +415,7 @@ export const player = {
       },
       false
     )
+    void mixSession.plan()
   },
 
   removeFromQueue(position: number): void {
@@ -338,6 +425,8 @@ export const player = {
     const newIdx = position < s.index ? s.index - 1 : s.index
     usePlayer.setState({ queue, index: newIdx })
     cancelPreload()
+    mixSession.onQueueChanged()
+    void mixSession.plan()
   },
 
   /** Moves a queue entry (drag to reorder in Up Next); keeps the current song current. */
@@ -350,6 +439,8 @@ export const player = {
     const current = currentSong(s)
     usePlayer.setState({ queue, index: current ? queue.indexOf(current) : s.index })
     cancelPreload()
+    mixSession.onQueueChanged()
+    void mixSession.plan()
   },
 
   /** Removes everything after the current song. */
@@ -357,10 +448,13 @@ export const player = {
     const s = usePlayer.getState()
     usePlayer.setState({ queue: s.queue.slice(0, s.index + 1) })
     cancelPreload()
+    mixSession.onQueueChanged()
+    void mixSession.plan()
   },
 
   playRadio(station: RadioStation): void {
     cancelPreload()
+    mixSession.cancel(false)
     initAudioGraph()
     usePlayer.setState({
       queue: [],
@@ -373,6 +467,7 @@ export const player = {
       streamInfo: 'Live Radio'
     })
     const active = getActiveDeck()
+    resetDeckAutoMix(active)
     active.src = station.streamUrl
     setDeckGain(active, 1)
     setMasterVolume(usePlayer.getState().volume, sleepTimer.getFadeFactor())
@@ -404,6 +499,8 @@ export const player = {
   setRepeatMode(mode: RepeatMode): void {
     usePlayer.setState({ repeatMode: mode })
     cancelPreload()
+    mixSession.onQueueChanged()
+    void mixSession.plan()
   },
 
   cycleRepeat(): void {
@@ -425,11 +522,23 @@ export const player = {
       const original = s.originalQueue.length ? s.originalQueue : s.queue
       usePlayer.setState({ shuffleEnabled: false, queue: original, index: Math.max(0, original.findIndex((x) => x.id === song.id)) })
     }
+    mixSession.onQueueChanged()
+    void mixSession.plan()
   },
 
   /** The <audio> element of the active deck. */
   get element(): HTMLAudioElement {
     return getActiveDeck()
+  },
+
+  /** The transition being prepared or played for the AutoMix preview. */
+  get plannedMix(): PlannedMix | null {
+    return mixSession.plannedMix
+  },
+
+  /** Jumps to a few seconds before the transition so the blend can be heard right away. */
+  previewAutoMix(): void {
+    mixSession.previewAutoMix()
   },
 
   restoreQueue
@@ -478,6 +587,7 @@ elements.forEach((audioEl) => {
 
   audioEl.addEventListener('pause', (e) => {
     if (e.target !== getActiveDeck()) return
+    mixSession.onPause()
     usePlayer.setState({ isPlaying: false })
     if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
     queueStore.save(
@@ -517,6 +627,9 @@ elements.forEach((audioEl) => {
     const d = audioEl.duration
     const s = usePlayer.getState()
 
+    // AutoMix tick
+    mixSession.tick()
+
     // Scrobbler tracking
     const delta = Math.abs(t - lastTimeUpdate)
     scrobbler.addPlayed(Math.min(delta, 1))
@@ -527,8 +640,9 @@ elements.forEach((audioEl) => {
       streamCache.maybeCache(song, audioEl.src)
     }
 
-    // Gapless preloading ~15 s before end
-    if (settings().gaplessEnabled && Number.isFinite(d) && d > 0 && d - t <= 15 && !nextPreloaded) {
+    // Gapless preloading ~15 s before end (only if AutoMix is not actively handling a blend)
+    const autoMixEngaged = settings().autoMixEnabled && s.autoMix.phase !== 'idle'
+    if (!autoMixEngaged && settings().gaplessEnabled && Number.isFinite(d) && d > 0 && d - t <= 15 && !nextPreloaded) {
       const nextIdx = computeNextIndex()
       if (nextIdx >= 0 && s.queue[nextIdx]) {
         const nextSong = s.queue[nextIdx]
@@ -600,12 +714,19 @@ elements.forEach((audioEl) => {
   })
 })
 
-// Listen to ReplayGain setting changes to update active deck gain in real-time
+// Listen to ReplayGain and AutoMix setting changes
 useSettings.subscribe((state, prevState) => {
   if (state.replayGainMode !== prevState.replayGainMode) {
     const song = currentSong()
     const active = getActiveDeck()
     setDeckGain(active, computeReplayGain(song, state.replayGainMode))
+  }
+  if (state.autoMixEnabled !== prevState.autoMixEnabled) {
+    if (state.autoMixEnabled) {
+      void mixSession.plan()
+    } else {
+      mixSession.cancel(true)
+    }
   }
 })
 
@@ -650,3 +771,4 @@ if (typeof navigator !== 'undefined' && navigator.mediaSession) {
 export { getDecks }
 export { streamCache }
 export { sleepTimer, useSleepTimer }
+export { mixSession }

@@ -1,4 +1,4 @@
-// Audio graph: Web Audio routing with dual decks for gapless playback and AutoMix crossfades.
+// Audio graph: Web Audio routing with dual decks for gapless playback and AutoMix transitions.
 import { log } from '../support/log'
 import { errorMessage } from '../support/toasts'
 
@@ -8,6 +8,9 @@ export interface Decks {
   context: AudioContext
   masterGain: GainNode
   deckGain: (el: HTMLAudioElement) => GainNode
+  mixGain: (el: HTMLAudioElement) => GainNode
+  hpf: (el: HTMLAudioElement) => BiquadFilterNode
+  lpf: (el: HTMLAudioElement) => BiquadFilterNode
 }
 
 let context: AudioContext | undefined
@@ -16,13 +19,24 @@ let masterGain: GainNode | undefined
 const audioA = new Audio()
 audioA.crossOrigin = 'anonymous'
 audioA.preload = 'auto'
+audioA.preservesPitch = true
 
 const audioB = new Audio()
 audioB.crossOrigin = 'anonymous'
 audioB.preload = 'auto'
+audioB.preservesPitch = true
 
 let gainA: GainNode | undefined
 let gainB: GainNode | undefined
+
+let mixGainA: GainNode | undefined
+let mixGainB: GainNode | undefined
+
+let hpfA: BiquadFilterNode | undefined
+let hpfB: BiquadFilterNode | undefined
+
+let lpfA: BiquadFilterNode | undefined
+let lpfB: BiquadFilterNode | undefined
 
 let activeDeckKey: 'A' | 'B' = 'A'
 
@@ -37,15 +51,60 @@ export function initAudioGraph(): { context: AudioContext; masterGain: GainNode 
   const master = ctx.createGain()
   masterGain = master
 
+  // Deck A: source -> hpf -> lpf -> mixGain -> deckGain(replayGain) -> master
   const sourceA = ctx.createMediaElementSource(audioA)
-  gainA = ctx.createGain()
-  sourceA.connect(gainA).connect(master)
+  hpfA = ctx.createBiquadFilter()
+  hpfA.type = 'highpass'
+  hpfA.Q.value = 0.7071
+  hpfA.frequency.value = 20
 
+  lpfA = ctx.createBiquadFilter()
+  lpfA.type = 'lowpass'
+  lpfA.Q.value = 0.7071
+  lpfA.frequency.value = 20000
+
+  mixGainA = ctx.createGain()
+  mixGainA.gain.value = 1
+
+  gainA = ctx.createGain()
+  gainA.gain.value = 1
+
+  sourceA
+    .connect(hpfA)
+    .connect(lpfA)
+    .connect(mixGainA)
+    .connect(gainA)
+    .connect(master)
+
+  // Deck B: source -> hpf -> lpf -> mixGain -> deckGain(replayGain) -> master
   const sourceB = ctx.createMediaElementSource(audioB)
+  hpfB = ctx.createBiquadFilter()
+  hpfB.type = 'highpass'
+  hpfB.Q.value = 0.7071
+  hpfB.frequency.value = 20
+
+  lpfB = ctx.createBiquadFilter()
+  lpfB.type = 'lowpass'
+  lpfB.Q.value = 0.7071
+  lpfB.frequency.value = 20000
+
+  mixGainB = ctx.createGain()
+  mixGainB.gain.value = 1
+
   gainB = ctx.createGain()
-  sourceB.connect(gainB).connect(master)
+  gainB.gain.value = 1
+
+  sourceB
+    .connect(hpfB)
+    .connect(lpfB)
+    .connect(mixGainB)
+    .connect(gainB)
+    .connect(master)
 
   master.connect(ctx.destination)
+
+  audioA.preservesPitch = true
+  audioB.preservesPitch = true
 
   return { context: ctx, masterGain: master }
 }
@@ -69,6 +128,48 @@ export function getIdleDeck(): HTMLAudioElement {
 export function getDeckGainNode(el: HTMLAudioElement): GainNode {
   initAudioGraph()
   return el === audioA ? gainA! : gainB!
+}
+
+export function getDeckMixGainNode(el: HTMLAudioElement): GainNode {
+  initAudioGraph()
+  return el === audioA ? mixGainA! : mixGainB!
+}
+
+export function getDeckHpfNode(el: HTMLAudioElement): BiquadFilterNode {
+  initAudioGraph()
+  return el === audioA ? hpfA! : hpfB!
+}
+
+export function getDeckLpfNode(el: HTMLAudioElement): BiquadFilterNode {
+  initAudioGraph()
+  return el === audioA ? lpfA! : lpfB!
+}
+
+export function resetDeckAutoMix(el: HTMLAudioElement): void {
+  initAudioGraph()
+  if (!context) return
+  const now = context.currentTime
+  const mg = getDeckMixGainNode(el)
+  const hp = getDeckHpfNode(el)
+  const lp = getDeckLpfNode(el)
+
+  try {
+    mg.gain.cancelScheduledValues(now)
+    mg.gain.setValueAtTime(1, now)
+
+    hp.frequency.cancelScheduledValues(now)
+    hp.frequency.setValueAtTime(20, now)
+
+    lp.frequency.cancelScheduledValues(now)
+    lp.frequency.setValueAtTime(20000, now)
+  } catch {
+    mg.gain.value = 1
+    hp.frequency.value = 20
+    lp.frequency.value = 20000
+  }
+
+  el.playbackRate = 1
+  el.preservesPitch = true
 }
 
 export function swapDecks(): { newActive: HTMLAudioElement; oldActive: HTMLAudioElement } {
@@ -136,6 +237,9 @@ export function getDecks(): Decks {
     idle: getIdleDeck(),
     context: ctx,
     masterGain: master,
-    deckGain: (el: HTMLAudioElement) => getDeckGainNode(el)
+    deckGain: (el: HTMLAudioElement) => getDeckGainNode(el),
+    mixGain: (el: HTMLAudioElement) => getDeckMixGainNode(el),
+    hpf: (el: HTMLAudioElement) => getDeckHpfNode(el),
+    lpf: (el: HTMLAudioElement) => getDeckLpfNode(el)
   }
 }
