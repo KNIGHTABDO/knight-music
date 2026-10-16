@@ -1,0 +1,254 @@
+/* Downloads screen styles */
+
+.downloads-container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.downloads-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.downloads-total-pill {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--label-2);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+/* Active Jobs */
+.downloads-jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.downloads-job-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #1c1c1e;
+  border-radius: 12px;
+  padding: 12px 16px;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.downloads-job-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.15);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.downloads-job-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.downloads-job-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.downloads-job-sub {
+  font-size: 13px;
+  color: var(--label-2);
+  display: flex;
+  justify-content: space-between;
+}
+
+.downloads-progress-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.downloads-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 0.2s linear;
+}
+
+.downloads-job-cancel {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--label-2);
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+  flex: none;
+}
+
+.downloads-job-cancel:hover {
+  background: rgba(255, 59, 48, 0.2);
+  color: #ff3b30;
+}
+
+/* Album Groups */
+.downloads-album-card {
+  background: #1c1c1e;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.downloads-album-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.downloads-album-art {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+
+.downloads-album-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.downloads-album-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--label);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.downloads-album-artist {
+  font-size: 13px;
+  color: var(--label-2);
+  margin-top: 2px;
+}
+
+.downloads-album-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--label-2);
+  font-size: 14px;
+}
+
+.downloads-album-songs {
+  display: flex;
+  flex-direction: column;
+}
+
+.downloads-song-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.downloads-song-item:not(:last-child) {
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.04);
+}
+
+.downloads-song-item:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.downloads-song-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.downloads-song-track {
+  width: 24px;
+  font-size: 13px;
+  color: var(--label-3);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.downloads-song-title {
+  font-size: 15px;
+  color: var(--label);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.downloads-song-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--label-2);
+  font-size: 13px;
+  flex: none;
+}
+
+/* Empty State */
+.downloads-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 80px 20px;
+  gap: 12px;
+}
+
+.downloads-empty-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--label-3);
+  display: grid;
+  place-items: center;
+  margin-bottom: 8px;
+}
+
+.downloads-empty-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--label);
+}
+
+.downloads-empty-desc {
+  font-size: 15px;
+  color: var(--label-2);
+  max-width: 340px;
+  line-height: 1.4;
+}
