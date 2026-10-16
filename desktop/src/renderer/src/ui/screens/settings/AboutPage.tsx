@@ -1,10 +1,22 @@
-import { ArrowUpRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowDownCircle, ArrowUpRight } from 'lucide-react'
+import { updateChecker, useUpdateChecker } from '@/core/support/updateChecker'
 import { Page } from '../../design/Page'
 import './settings.css'
 
 export function AboutPage() {
-  const version = '0.1.0'
+  const [version, setVersion] = useState('0.1.0')
   const platform = window.km?.platform || 'desktop'
+
+  const status = useUpdateChecker((s) => s.status)
+  const release = useUpdateChecker((s) => s.release)
+  const error = useUpdateChecker((s) => s.error)
+
+  useEffect(() => {
+    void window.km?.appVersion?.().then((v) => {
+      if (v) setVersion(v)
+    })
+  }, [])
 
   return (
     <Page title="About">
@@ -20,7 +32,6 @@ export function AboutPage() {
               alt="Knight Music"
               style={{ width: 64, height: 64, borderRadius: 14, marginBottom: 4 }}
               onError={(e) => {
-                // If icon fails to load, hide
                 ;(e.target as HTMLElement).style.display = 'none'
               }}
             />
@@ -28,6 +39,85 @@ export function AboutPage() {
             <div style={{ color: 'var(--label-2)', fontSize: 14 }}>
               Version {version} ({platform})
             </div>
+          </div>
+        </div>
+
+        {/* Updates Section */}
+        <div className="settings-section">
+          <div className="settings-section-title">Updates</div>
+          <div className="settings-group">
+            {status === 'available' && release && (
+              <>
+                <button
+                  type="button"
+                  className="settings-row interactive"
+                  onClick={() => window.open(release.assetURL, '_blank')}
+                  style={{ textDecoration: 'none' }}
+                >
+                  <div className="settings-row-left">
+                    <ArrowDownCircle size={18} style={{ color: 'var(--accent)' }} />
+                    <span style={{ color: 'var(--accent)', fontWeight: 500 }}>
+                      Download {release.assetName}
+                    </span>
+                  </div>
+                  <div className="settings-row-right">
+                    <ArrowUpRight size={16} />
+                  </div>
+                </button>
+                {release.notes && (
+                  <div
+                    style={{
+                      padding: '10px 16px',
+                      fontSize: 13,
+                      color: 'var(--label-2)',
+                      lineHeight: 1.4,
+                      whiteSpace: 'pre-wrap',
+                      borderBottom: '0.5px solid rgba(255, 255, 255, 0.08)'
+                    }}
+                  >
+                    {release.notes.slice(0, 300).trim()}
+                    {release.notes.length > 300 ? '…' : ''}
+                  </div>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              className="settings-row interactive"
+              onClick={() => void updateChecker.check(true)}
+              disabled={status === 'checking'}
+            >
+              <span style={{ color: 'var(--accent)', fontWeight: 500 }}>Check for Updates</span>
+              <div className="settings-row-right">
+                {status === 'checking' && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span className="settings-spinner" /> Checking…
+                  </span>
+                )}
+                {status === 'upToDate' && <span>You're up to date</span>}
+                {status === 'available' && release && (
+                  <span style={{ color: 'var(--accent)' }}>Version {release.version} available</span>
+                )}
+                {status === 'error' && (
+                  <span
+                    style={{
+                      color: 'var(--accent)',
+                      maxWidth: 220,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title={error}
+                  >
+                    {error || 'Check failed'}
+                  </span>
+                )}
+              </div>
+            </button>
+          </div>
+          <div className="settings-section-footer">
+            Knight Music checks GitHub releases for desktop updates (.AppImage, .deb).
           </div>
         </div>
 
