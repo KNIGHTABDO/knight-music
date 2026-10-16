@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import {
   Activity,
   ArrowLeftRight,
@@ -47,11 +48,13 @@ export const closeAutoMixPreview = () => useAutoMixPreview.getState().close()
 export function AutoMixPreview() {
   const { isOpen, close } = useAutoMixPreview()
   const s = useSettings()
-  const { currentSongId, currentTime, autoMixPhase } = usePlayer((state) => ({
-    currentSongId: state.queue[state.index]?.id,
-    currentTime: state.currentTime,
-    autoMixPhase: state.autoMix.phase
-  }))
+  const { currentSongId, currentTime, autoMixPhase } = usePlayer(
+    useShallow((state) => ({
+      currentSongId: state.queue[state.index]?.id,
+      currentTime: state.currentTime,
+      autoMixPhase: state.autoMix.phase
+    }))
+  )
 
   const [shown, setShown] = useState<PlannedMix | null>(null)
   const [summaryA, setSummaryA] = useState<AutoMixTrackSummary | undefined>()
@@ -474,7 +477,7 @@ export function AutoMixPreview() {
           <div className="automix-modal-bottom">
             <button
               type="button"
-              className="automix-bottom-btn glass-button prominent tinted"
+              className="automix-bottom-btn glass-button prominent"
               onClick={handleBottomAction}
               disabled={previewState === 'mixing' || (previewState === 'unavailable' && !isPreviewing)}
             >

@@ -1,13 +1,14 @@
 import { AudioWaveform, ChevronRight, Metronome } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { player, usePlayer } from '@/core/playback/playerEngine'
 import { AutoMixPreview, openAutoMixPreview } from './AutoMixPreview'
 import './automix.css'
 
 export function AutoMixQueueCard() {
-  const { isAutoMixing, autoMixNote } = usePlayer((s) => ({
-    isAutoMixing: s.isAutoMixing,
-    autoMixNote: s.autoMix.note
-  }))
+  // phase is subscribed so the card re-reads player.plannedMix whenever the plan changes.
+  const { isAutoMixing, autoMixNote } = usePlayer(
+    useShallow((s) => ({ isAutoMixing: s.isAutoMixing, autoMixNote: s.autoMix.note, phase: s.autoMix.phase }))
+  )
 
   const plannedMix = player.plannedMix
 
