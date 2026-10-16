@@ -905,3 +905,73 @@
     animation: none;
   }
 }
+
+/* Always-visible close button, top-left (window controls sit on the right) */
+.player-close-btn {
+  position: absolute;
+  left: 16px;
+  top: calc((var(--titlebar-h) - 34px) / 2);
+  width: 34px;
+  height: 34px;
+  animation: player-fade-in 0.4s 0.1s var(--spring, cubic-bezier(0.32, 0.72, 0, 1)) both;
+}
+
+/* Wide layout with lyrics/queue open: compact controls left, panel right */
+.player-layout-wide.with-panel {
+  align-items: stretch;
+  gap: 40px;
+}
+.player-compact-column {
+  flex: 0 0 360px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  min-height: 0;
+  animation: player-fade-in 0.35s var(--spring, cubic-bezier(0.32, 0.72, 0, 1)) both;
+}
+.player-compact-column .player-artwork-column {
+  flex: none;
+  height: auto;
+  max-width: 300px;
+  width: 100%;
+  margin: 0 auto 4px;
+}
+.player-layout-wide.with-panel .player-panel-slot {
+  flex: 1;
+  max-width: 640px;
+}
+.player-panel-slot {
+  display: flex;
+  min-height: 0;
+  width: 100%;
+  flex: 1;
+  animation: player-panel-in 0.42s var(--spring, cubic-bezier(0.32, 0.72, 0, 1)) both;
+}
+.player-panel-slot > .player-side-panel {
+  max-width: none;
+}
+.player-fade-in {
+  animation: player-fade-in 0.35s var(--spring, cubic-bezier(0.32, 0.72, 0, 1)) both;
+}
+
+@keyframes player-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes player-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

@@ -23,11 +23,13 @@ export function useGlobalHotkeys(): void {
         return
       }
 
-      // Escape always closes the full player if it is open
+      // Escape steps back: lyrics/queue panel first, then the full player
       if (e.key === 'Escape') {
-        if (useUI.getState().playerOpen) {
+        const { playerOpen, playerPanel } = useUI.getState()
+        if (playerOpen) {
           e.preventDefault()
-          ui.closePlayer()
+          if (playerPanel !== 'none') ui.setPlayerPanel('none')
+          else ui.closePlayer()
         }
         return
       }

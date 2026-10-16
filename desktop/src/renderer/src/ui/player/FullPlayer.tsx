@@ -25,7 +25,7 @@ export function FullPlayer() {
   const currentIndex = usePlayer((s) => s.index)
   const playerPanel = useUI((s) => s.playerPanel)
 
-  const [isClosing, setIsClosing] = useState(false)
+  const isClosing = useUI((s) => s.playerClosing)
   const [isWide, setIsWide] = useState(window.innerWidth >= 1000)
 
   // Drag-to-dismiss state
@@ -42,13 +42,7 @@ export function FullPlayer() {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Smooth dismiss handler
-  const handleDismiss = () => {
-    setIsClosing(true)
-    setTimeout(() => {
-      ui.closePlayer()
-    }, 250)
-  }
+  const handleDismiss = ui.closePlayer
 
   // Pointer drag-down gesture on grabber / titlebar
   const onPointerDown = (e: React.PointerEvent) => {
@@ -97,6 +91,7 @@ export function FullPlayer() {
       <div className={`full-player-overlay${isClosing ? ' closing' : ''}`} role="dialog" aria-modal="true">
         <PlayerBackground />
         <div className="player-titlebar drag">
+          <CloseButton onClick={handleDismiss} />
           <button
             type="button"
             className="player-grabber-btn no-drag"
@@ -155,6 +150,7 @@ export function FullPlayer() {
 
       {/* Draggable Titlebar Strip */}
       <div className="player-titlebar drag">
+        <CloseButton onClick={handleDismiss} />
         <button
           type="button"
           className="player-grabber-btn no-drag"
@@ -177,42 +173,51 @@ export function FullPlayer() {
       <div className="player-main-area">
         {isWide ? (
           /* Side-by-side Layout (wide >= 1000px, matches ipad-player.jpg) */
-          <div className="player-layout-wide">
-            {/* Left Column: Large Artwork */}
-            <div
-              className="player-artwork-column"
-              style={{
-                maxWidth: playerPanel !== 'none' ? 400 : 540,
-                transition: 'max-width 0.35s var(--spring)'
-              }}
-            >
-              <PlayerArtwork song={currentSong} />
-            </div>
-
-            {/* Right Column: Controls or Glass Panel (Queue / Lyrics) */}
-            {playerPanel === 'queue' ? (
-              <QueuePanel />
-            ) : playerPanel === 'lyrics' ? (
-              <LyricsPanel song={currentSong} />
+          <div className={`player-layout-wide${playerPanel !== 'none' ? ' with-panel' : ''}`}>
+            {playerPanel === 'none' ? (
+              <>
+                <div className="player-artwork-column">
+                  <PlayerArtwork song={currentSong} />
+                </div>
+                <div className="player-controls-column player-fade-in" key="controls">
+                  <PlayerHeader song={currentSong} index={currentIndex} />
+                  <PlayerScrubber song={currentSong} />
+                  <PlayerTransport />
+                  <PlayerVolume />
+                  <PlayerBottomBar />
+                </div>
+              </>
             ) : (
-              <div className="player-controls-column">
-                <PlayerHeader song={currentSong} index={currentIndex} />
-                <PlayerScrubber song={currentSong} />
-                <PlayerTransport />
-                <PlayerVolume />
-                <PlayerBottomBar />
-              </div>
+              <>
+                {/* Compact column keeps every control (incl. the panel toggles) reachable while a panel is open */}
+                <div className="player-compact-column">
+                  <div className="player-artwork-column">
+                    <PlayerArtwork song={currentSong} />
+                  </div>
+                  <PlayerHeader song={currentSong} index={currentIndex} />
+                  <PlayerScrubber song={currentSong} />
+                  <PlayerTransport />
+                  <PlayerBottomBar />
+                </div>
+                <div className="player-panel-slot" key={playerPanel}>
+                  {playerPanel === 'queue' ? <QueuePanel /> : <LyricsPanel song={currentSong} />}
+                </div>
+              </>
             )}
           </div>
         ) : (
           /* Stacked Layout (narrow < 1000px) */
           <div className="player-layout-stacked">
             {playerPanel === 'queue' ? (
-              <QueuePanel />
+              <div className="player-panel-slot" key="queue">
+                <QueuePanel />
+              </div>
             ) : playerPanel === 'lyrics' ? (
-              <LyricsPanel song={currentSong} />
+              <div className="player-panel-slot" key="lyrics">
+                <LyricsPanel song={currentSong} />
+              </div>
             ) : (
-              <div className="player-artwork-column">
+              <div className="player-artwork-column player-fade-in" key="art">
                 <PlayerArtwork song={currentSong} />
               </div>
             )}
@@ -228,5 +233,20 @@ export function FullPlayer() {
         )}
       </div>
     </div>
+  )
+}
+
+function CloseButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="round-glass-btn glass circle interactive player-close-btn no-drag"
+      onPointerMove={trackGlassPointer}
+      onClick={onClick}
+      aria-label="Close player"
+      title="Close player (Esc)"
+    >
+      <ChevronDown size={20} />
+    </button>
   )
 }
