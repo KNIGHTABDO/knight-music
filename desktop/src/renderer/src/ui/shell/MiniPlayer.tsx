@@ -7,7 +7,9 @@ import { trackGlassPointer } from '../design/GlassFilters'
 /** Floating glass capsule (tabViewBottomAccessory). Only shown once something is loaded. */
 export function MiniPlayer() {
   const song = useCurrentSong()
-  const { isPlaying, shuffleEnabled, repeatMode, currentTime, duration } = usePlayer()
+  const isPlaying = usePlayer((s) => s.isPlaying)
+  const shuffleEnabled = usePlayer((s) => s.shuffleEnabled)
+  const repeatMode = usePlayer((s) => s.repeatMode)
   if (!song) return null
   const RepeatIcon = repeatMode === 'one' ? Repeat1 : Repeat
   return (
@@ -38,9 +40,17 @@ export function MiniPlayer() {
           <RepeatIcon size={18} />
         </button>
       </div>
-      <div className="mini-progress">
-        <i style={{ width: duration ? `${(currentTime / duration) * 100}%` : 0 }} />
-      </div>
+      <MiniProgress />
+    </div>
+  )
+}
+
+/** Isolated so time updates re-render only the bar; scaleX keeps it compositor-only (no layout/paint of the glass). */
+function MiniProgress() {
+  const fraction = usePlayer((s) => (s.duration ? Math.min(1, s.currentTime / s.duration) : 0))
+  return (
+    <div className="mini-progress">
+      <i style={{ width: '100%', transform: `scaleX(${fraction})`, transformOrigin: 'left' }} />
     </div>
   )
 }

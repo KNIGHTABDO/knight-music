@@ -454,7 +454,7 @@
   display: block;
   height: 100%;
   background: var(--accent);
-  transition: width 0.25s linear;
+  transition: transform 0.25s linear;
 }
 
 /* ── Login ── */
@@ -547,4 +547,20 @@
   align-items: center;
   gap: 12px;
   text-align: left;
+}
+
+/* Performance: each virtual row is an isolated layout/paint island, so scrolling only rasterizes rows entering the
+   viewport, and the scroller never lets overscroll chain to the window. */
+.virtual-row,
+.artist-row,
+.album-grid-row {
+  contain: layout style paint;
+}
+.page-scroll {
+  overscroll-behavior: contain;
+}
+/* Below-the-fold carousels skip layout/paint until near the viewport. */
+.carousel {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }
