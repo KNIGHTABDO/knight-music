@@ -13,10 +13,23 @@ app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaS
 function allowCrossOrigin(): void {
   // Navidrome and the artwork API don't always send CORS headers; Web Audio refuses to read
   // cross-origin audio without them (it would output silence), so add them for every response.
+  // Hermes (aiohttp) answers 403 to any request carrying an Origin header and to every OPTIONS
+  // preflight, so drop Origin on the way out and answer preflights ourselves.
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = details.requestHeaders
+    if (/^https?:/.test(details.url)) delete headers['Origin']
+    callback({ requestHeaders: headers })
+  })
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const headers = details.responseHeaders ?? {}
     const has = Object.keys(headers).some((k) => k.toLowerCase() === 'access-control-allow-origin')
     if (!has) headers['Access-Control-Allow-Origin'] = ['*']
+    if (details.method === 'OPTIONS' && !has) {
+      headers['Access-Control-Allow-Methods'] = ['GET, POST, PUT, DELETE, OPTIONS']
+      headers['Access-Control-Allow-Headers'] = ['Authorization, Content-Type, Accept, Range']
+      callback({ responseHeaders: headers, statusLine: 'HTTP/1.1 200 OK' })
+      return
+    }
     callback({ responseHeaders: headers })
   })
 }

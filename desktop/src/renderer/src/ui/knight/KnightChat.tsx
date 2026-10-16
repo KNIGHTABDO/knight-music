@@ -191,7 +191,10 @@ export const KnightChat = React.memo(function KnightChat({
 
       {/* Messages Scroll Area */}
       <div ref={scrollRef} className="knight-chat-scroll" onScroll={handleScroll}>
-        {conversation?.messages.map((message) => (
+        {/* The running placeholder is persisted for recovery; the live row below draws it. */}
+        {conversation?.messages
+          .filter((message) => !(isStreamingThis && message.status === 'running'))
+          .map((message) => (
           <MessageRow
             key={message.id}
             conversationId={conversationId}
