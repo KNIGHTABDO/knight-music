@@ -55,7 +55,26 @@ async function activate(account: ServerAccount): Promise<void> {
   syncEngine.setClient(live)
   useApp.setState({ client: live, address: resolved, offline: false })
   void live.getOpenSubsonicExtensions().catch((e) => log.error(`extensions: ${errorMessage(e)}`, 'api'))
+  startPeriodicSync()
   void syncNow()
+}
+
+let syncInterval: ReturnType<typeof setInterval> | undefined
+
+function startPeriodicSync(): void {
+  if (syncInterval) clearInterval(syncInterval)
+  syncInterval = setInterval(() => {
+    if (!useApp.getState().offline && useApp.getState().phase === 'ready') {
+      void syncNow()
+    }
+  }, 15 * 60 * 1000)
+}
+
+function stopPeriodicSync(): void {
+  if (syncInterval) {
+    clearInterval(syncInterval)
+    syncInterval = undefined
+  }
 }
 
 let reresolving = false
@@ -67,11 +86,16 @@ async function reresolve(): Promise<void> {
     const password = await accountStore.password(account.id)
     if (!password) return
     const resolved = await resolveAddress(account, password)
-    if (resolved && resolved !== useApp.getState().address) {
-      const client = makeClient(account, resolved, password)
-      syncEngine?.setClient(client)
-      useApp.setState({ client, address: resolved, offline: false })
-    } else if (!resolved) {
+    if (resolved) {
+      if (resolved !== useApp.getState().address) {
+        const client = makeClient(account, resolved, password)
+        syncEngine?.setClient(client)
+        useApp.setState({ client, address: resolved, offline: false })
+      } else {
+        useApp.setState({ offline: false })
+      }
+      void syncNow()
+    } else {
       useApp.setState({ offline: true })
     }
   } finally {
@@ -114,6 +138,7 @@ export async function signIn(account: ServerAccount, password: string): Promise<
 export async function switchAccount(id: string): Promise<void> {
   const account = useApp.getState().accounts.find((a) => a.id === id)
   if (!account) return
+  stopPeriodicSync()
   syncEngine?.cancel()
   await accountStore.setActive(id)
   await activate(account)
@@ -122,6 +147,7 @@ export async function switchAccount(id: string): Promise<void> {
 export async function signOut(): Promise<void> {
   const { account } = useApp.getState()
   if (!account) return
+  stopPeriodicSync()
   syncEngine?.cancel()
   syncEngine = undefined
   await accountStore.remove(account.id)
