@@ -1,0 +1,13 @@
+.km-animated-artwork {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+.km-animated-artwork.is-loaded {
+  opacity: 1;
+}
