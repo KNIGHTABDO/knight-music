@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -79,6 +79,20 @@ export const files = {
       out.push({ path: full.slice(root().length + 1), size: (await stat(full)).size })
     }
     return out
+  },
+  async readText(rel: string): Promise<string | undefined> {
+    try {
+      return await readFile(resolve(rel), 'utf8')
+    } catch {
+      return undefined // missing file reads as "nothing stored"
+    }
+  },
+  /** Atomic (temp file + rename) so a crash never leaves half-written JSON. */
+  async writeText(rel: string, text: string): Promise<void> {
+    const dest = resolve(rel)
+    await mkdir(dirname(dest), { recursive: true })
+    await writeFile(`${dest}.tmp`, text, 'utf8')
+    await rename(`${dest}.tmp`, dest)
   },
   async remove(rel: string): Promise<void> {
     await rm(resolve(rel), { recursive: true, force: true })

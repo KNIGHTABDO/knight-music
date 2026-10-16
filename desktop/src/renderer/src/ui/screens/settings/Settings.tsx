@@ -7,6 +7,7 @@ import {
   Library,
   Palette,
   Sliders,
+  Sparkles,
   Terminal,
   User,
   Wifi
@@ -19,6 +20,7 @@ import { AboutPage } from './AboutPage'
 import { AddressesPage } from './AddressesPage'
 import { CustomizePage } from './CustomizePage'
 import { DiagnosticsPage } from './DiagnosticsPage'
+import { KnightSettingsPage } from '../../knight/KnightSettingsPage'
 import { LibraryPage } from './LibraryPage'
 import { PlaybackPage } from './PlaybackPage'
 import { ServersPage } from './ServersPage'
@@ -113,6 +115,20 @@ export function Settings() {
         {/* Main Settings Navigation */}
         <div className="settings-section">
           <div className="settings-group">
+            <div
+              className="settings-row interactive"
+              onClick={() => router.push({ kind: 'settingsPage', page: 'knight' })}
+            >
+              <div className="settings-row-left">
+                <div className="settings-row-icon" style={{ background: '#af52de' }}>
+                  <Sparkles size={18} />
+                </div>
+                <span className="settings-row-title">Knight AI</span>
+              </div>
+              <div className="settings-row-right">
+                <ChevronRight size={18} className="settings-chevron" />
+              </div>
+            </div>
             <div
               className="settings-row interactive"
               onClick={() => router.push({ kind: 'settingsPage', page: 'playback' })}
@@ -298,6 +314,8 @@ export function SettingsPage({ page }: { page: string }) {
       return <AboutPage />
     case 'diagnostics':
       return <DiagnosticsPage />
+    case 'knight':
+      return <KnightSettingsPage />
     default:
       return <Settings />
   }

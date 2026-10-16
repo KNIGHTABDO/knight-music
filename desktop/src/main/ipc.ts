@@ -1,9 +1,10 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import type { SQLInputValue } from 'node:sqlite'
 import { accounts, type ServerAccount } from './accounts'
 import { files } from './files'
 import { LibraryDatabase, type Row, type Statement } from './db'
 import { log } from './log'
+import { secrets } from './secrets'
 
 let database: LibraryDatabase | undefined
 let pending = new Set<string>()
@@ -50,6 +51,11 @@ export function registerIPC(): void {
   ipcMain.handle('files:exists', (_e, rel: string) => files.exists(rel))
   ipcMain.handle('files:list', (_e, relDir: string) => files.list(relDir))
   ipcMain.handle('files:remove', (_e, rel: string) => files.remove(rel))
+  ipcMain.handle('files:readText', (_e, rel: string) => files.readText(rel))
+  ipcMain.handle('files:writeText', (_e, rel: string, text: string) => files.writeText(rel, text))
+  ipcMain.handle('secrets:get', (_e, key: string) => secrets.get(key))
+  ipcMain.handle('secrets:set', (_e, key: string, value?: string) => secrets.set(key, value))
+  ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('accounts:list', () => accounts.list())
   ipcMain.handle('accounts:save', (_e, account: ServerAccount, password?: string) => accounts.save(account, password))
   ipcMain.handle('accounts:setActive', (_e, id?: string) => accounts.setActive(id))

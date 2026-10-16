@@ -35,12 +35,21 @@ const api = {
     exists: (rel: string): Promise<boolean> => ipcRenderer.invoke('files:exists', rel),
     list: (relDir: string): Promise<{ path: string; size: number }[]> => ipcRenderer.invoke('files:list', relDir),
     remove: (rel: string): Promise<void> => ipcRenderer.invoke('files:remove', rel),
+    /** UTF-8 text file in the store (undefined when missing); writes are atomic. */
+    readText: (rel: string): Promise<string | undefined> => ipcRenderer.invoke('files:readText', rel),
+    writeText: (rel: string, text: string): Promise<void> => ipcRenderer.invoke('files:writeText', rel, text),
     onProgress: (listener: (jobId: string, received: number, total: number) => void): (() => void) => {
       const handler = (_e: unknown, jobId: string, received: number, total: number) => listener(jobId, received, total)
       ipcRenderer.on('files:progress', handler)
       return () => ipcRenderer.removeListener('files:progress', handler)
     }
   },
+  /** safeStorage-encrypted app secrets (Keychain equivalent); set with no value deletes. */
+  secrets: {
+    get: (key: string): Promise<string | undefined> => ipcRenderer.invoke('secrets:get', key),
+    set: (key: string, value?: string): Promise<void> => ipcRenderer.invoke('secrets:set', key, value)
+  },
+  appVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
   log: (level: 'INFO' | 'ERROR', category: string, message: string) => ipcRenderer.send('log', level, category, message),
   platform: process.platform
 }

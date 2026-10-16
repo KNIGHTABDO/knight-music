@@ -37,13 +37,13 @@ function save(store: StoreFile): void {
   writeFileSync(path(), JSON.stringify(store, null, 2), { mode: 0o600 })
 }
 
-function encrypt(password: string): string {
+export function encrypt(password: string): string {
   if (safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(password).toString('base64')
   log.error('safeStorage unavailable: password stored obfuscated only (no keyring running)')
   return 'b64:' + Buffer.from(password, 'utf8').toString('base64')
 }
 
-function decrypt(secret: string): string {
+export function decrypt(secret: string): string {
   const [kind, data] = [secret.slice(0, 4), secret.slice(4)]
   if (kind === 'enc:') return safeStorage.decryptString(Buffer.from(data, 'base64'))
   return Buffer.from(data, 'base64').toString('utf8')

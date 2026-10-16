@@ -4,6 +4,7 @@ import { create } from 'zustand'
 export type Section =
   | 'home'
   | 'search'
+  | 'knight'
   | 'settings'
   | 'artists'
   | 'albums'

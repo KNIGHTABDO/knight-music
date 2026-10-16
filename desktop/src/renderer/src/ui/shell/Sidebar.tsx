@@ -1,5 +1,5 @@
 import {
-  ChevronDown, Disc3, Download, Heart, Home, ListMusic, Mic2, Music2, Radio, Search, Settings, Shapes, Star, UserRound
+  ChevronDown, Disc3, Download, Heart, Home, ListMusic, Mic2, Music2, Radio, Search, Settings, Shapes, Sparkles, Star, UserRound
 } from 'lucide-react'
 import { useState, type ComponentType } from 'react'
 import { router, useRouter, type Section } from '@/app/router'
@@ -10,6 +10,7 @@ type Item = { section: Section; label: string; icon: ComponentType<{ size?: numb
 const top: Item[] = [
   { section: 'home', label: 'Home', icon: Home },
   { section: 'search', label: 'Search', icon: Search },
+  { section: 'knight', label: 'Knight', icon: Sparkles },
   { section: 'settings', label: 'Settings', icon: Settings }
 ]
 

@@ -2,6 +2,7 @@ import { useCurrentRoute, type Route, type Section } from '@/app/router'
 import { useUI } from '@/app/uiState'
 import { useCurrentSong } from '@/core/playback/playerEngine'
 import { SongMenuHost } from '../design/SongMenu'
+import { KnightView } from '../knight/KnightView'
 import { FullPlayer } from '../player/FullPlayer'
 import { AlbumDetail } from '../screens/AlbumDetail'
 import { Albums } from '../screens/Albums'
@@ -21,6 +22,8 @@ import { Songs } from '../screens/Songs'
 import { useGlobalHotkeys } from './hotkeys'
 import { MiniPlayer } from './MiniPlayer'
 import { Sidebar } from './Sidebar'
+import { TransfersPill } from './TransfersPill'
+import { UpdateBanner } from './UpdateBanner'
 
 function routeView(route: Route) {
   switch (route.kind) {
@@ -47,6 +50,8 @@ function sectionView(section: Section) {
       return <Home />
     case 'search':
       return <Search />
+    case 'knight':
+      return <KnightView />
     case 'settings':
       return <Settings />
     case 'albums':
@@ -83,6 +88,8 @@ export function Shell() {
       <main className="content" key={section + (route ? JSON.stringify(route) : '')}>
         {route ? routeView(route) : sectionView(section)}
       </main>
+      {!playerOpen && <TransfersPill />}
+      {!playerOpen && <UpdateBanner />}
       {!playerOpen && <MiniPlayer />}
       {playerOpen && <FullPlayer />}
       <SongMenuHost />
