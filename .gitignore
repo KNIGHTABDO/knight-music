@@ -2,7 +2,7 @@
 build/
 DerivedData/
 .DS_Store
-screens/
+/screens/
 KnightMusic/Resources/Info.plist
 .gemini-tasks/
 .claude/worktrees/
