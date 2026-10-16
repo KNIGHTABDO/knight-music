@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Play, Shuffle } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, useCallback } from 'react'
 import type { Song } from '@/core/api/models'
 import { collectionQueries } from '@/core/library/collectionQueries'
 import { useLiveQuery } from '@/core/library/db'
@@ -16,11 +16,13 @@ const ROW_H = 60
 function VirtualGenreSongList({ songs }: { songs: Song[] }) {
   const scroll = usePageScroll()
   const box = useRef<HTMLDivElement>(null)
+  const playAt = useCallback((index: number) => player.play(songs, index), [songs])
   const v = useVirtualizer({
     count: songs.length,
     getScrollElement: () => scroll.current,
     estimateSize: () => ROW_H,
     overscan: 8,
+    useFlushSync: false,
     scrollMargin: box.current?.offsetTop ?? 0
   })
 
@@ -40,7 +42,8 @@ function VirtualGenreSongList({ songs }: { songs: Song[] }) {
             <SongRow
               song={s}
               showArtwork
-              onPlay={() => player.play(songs, item.index)}
+              index={item.index}
+              onPlay={playAt}
             />
           </div>
         )

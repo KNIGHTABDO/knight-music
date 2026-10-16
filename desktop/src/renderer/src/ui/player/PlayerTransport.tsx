@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { player, usePlayer } from '@/core/playback/playerEngine'
 
@@ -6,7 +7,9 @@ import { player, usePlayer } from '@/core/playback/playerEngine'
  * with active accent styling and tactile spring feedback.
  */
 export function PlayerTransport() {
-  const { isPlaying, shuffleEnabled, repeatMode } = usePlayer()
+  const { isPlaying, shuffleEnabled, repeatMode } = usePlayer(
+    useShallow((s) => ({ isPlaying: s.isPlaying, shuffleEnabled: s.shuffleEnabled, repeatMode: s.repeatMode }))
+  )
 
   const RepeatIcon = repeatMode === 'one' ? Repeat1 : Repeat
 

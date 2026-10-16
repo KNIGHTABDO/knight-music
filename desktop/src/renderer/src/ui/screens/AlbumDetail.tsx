@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import { Play, Shuffle, Heart, MoreHorizontal } from 'lucide-react'
 import { router } from '@/app/router'
 import { useLiveQuery } from '@/core/library/db'
@@ -22,6 +23,7 @@ function formatDuration(totalSeconds: number): string {
 export function AlbumDetail({ id }: { id: string }) {
   const album = useLiveQuery(() => repo.album(id), ['album'], [id])
   const songs = useLiveQuery(() => repo.albumSongs(id), ['song'], [id]) ?? []
+  const playAt = useCallback((index: number) => player.play(songs, index), [songs])
   const moreAlbums =
     useLiveQuery(
       () => (album?.artistId ? repo.artistAlbums(album.artistId) : Promise.resolve([])),
@@ -121,7 +123,8 @@ export function AlbumDetail({ id }: { id: string }) {
             <SongRow
               song={s}
               number={s.track ?? i + 1}
-              onPlay={() => player.play(songs, i)}
+              index={i}
+              onPlay={playAt}
             />
           </div>
         ))}

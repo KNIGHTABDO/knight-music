@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useRef, useState } from 'react'
 import { player, usePlayer } from '@/core/playback/playerEngine'
 import type { Song } from '@/core/api/models'
@@ -13,7 +14,9 @@ interface Props {
  * formatted elapsed/remaining timestamps and center stream format info.
  */
 export function PlayerScrubber({ song }: Props) {
-  const { currentTime, duration, source } = usePlayer()
+  const { currentTime, duration, source } = usePlayer(
+    useShallow((s) => ({ currentTime: s.currentTime, duration: s.duration, source: s.source }))
+  )
   const [isDragging, setIsDragging] = useState(false)
   const [scrubFraction, setScrubFraction] = useState(0)
   const trackRef = useRef<HTMLDivElement>(null)

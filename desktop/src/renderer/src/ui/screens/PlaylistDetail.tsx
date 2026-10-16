@@ -1,5 +1,5 @@
 import { Play, Shuffle, MoreHorizontal, Pencil, AlignLeft, Download, Trash, GripVertical } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { getSyncEngine, useApp } from '@/app/appModel'
 import { router } from '@/app/router'
 import type { Song } from '@/core/api/models'
@@ -36,6 +36,7 @@ export function PlaylistDetail({ id }: { id: string }) {
 
   const playlist = useLiveQuery(() => collectionQueries.playlist(id), ['playlist'], [id])
   const songs = useLiveQuery(() => collectionQueries.playlistSongs(id), ['playlistEntry', 'song'], [id]) ?? []
+  const playAt = useCallback((index: number) => player.play(songs, index), [songs])
 
   // Background refresh on mount without blocking
   useEffect(() => {
@@ -307,7 +308,8 @@ export function PlaylistDetail({ id }: { id: string }) {
                 <SongRow
                   song={song}
                   showArtwork
-                  onPlay={() => player.play(songs, index)}
+                  index={index}
+                  onPlay={playAt}
                   menu={{ playlistId: id }}
                 />
               </div>

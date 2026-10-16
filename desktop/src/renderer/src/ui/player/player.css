@@ -79,8 +79,9 @@
   inset: -20%;
   width: 140%;
   height: 140%;
-  filter: blur(80px);
+  /* No filter: the gradients already fade to transparent, and a full-screen blur re-rasterized every frame stalls integrated GPUs. */
   opacity: 0.75;
+  will-change: transform;
   animation: mesh-drift 18s ease-in-out infinite alternate;
 }
 
@@ -111,8 +112,8 @@
 .player-bg-panel-veil {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(24px);
+  /* Solid veil instead of backdrop blur: the animated mesh underneath would force a re-blur every frame. */
+  background: rgba(0, 0, 0, 0.55);
   transition: opacity 0.3s ease;
 }
 
@@ -897,4 +898,10 @@
   justify-content: center;
   font-size: 16px;
   color: var(--label-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-bg-mesh-radial {
+    animation: none;
+  }
 }

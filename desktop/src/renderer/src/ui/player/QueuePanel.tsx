@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, GripVertical, Repeat, Repeat1, Shuffle, Trash2 } from 'lucide-react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -12,7 +13,9 @@ import { Artwork } from '../design/Artwork'
  * and upcoming queue with tap-to-jump, remove, and drag-and-drop reordering.
  */
 export function QueuePanel() {
-  const { queue, index, shuffleEnabled, repeatMode } = usePlayer()
+  const { queue, index, shuffleEnabled, repeatMode } = usePlayer(
+    useShallow((s) => ({ queue: s.queue, index: s.index, shuffleEnabled: s.shuffleEnabled, repeatMode: s.repeatMode }))
+  )
   const current = useCurrentSong()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
@@ -30,7 +33,8 @@ export function QueuePanel() {
     count: upcomingSongs.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => 58,
-    overscan: 10
+    overscan: 10,
+    useFlushSync: false
   })
 
   const RepeatIcon = repeatMode === 'one' ? Repeat1 : Repeat
