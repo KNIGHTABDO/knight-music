@@ -1,0 +1,36 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+type Params = (string | number | bigint | null | Uint8Array)[]
+interface Statement {
+  sql: string
+  params?: Params
+}
+
+const api = {
+  db: {
+    open: (accountId: string): Promise<void> => ipcRenderer.invoke('db:open', accountId),
+    close: (): Promise<void> => ipcRenderer.invoke('db:close'),
+    all: <T>(sql: string, params?: Params): Promise<T[]> => ipcRenderer.invoke('db:all', sql, params),
+    get: <T>(sql: string, params?: Params): Promise<T | undefined> => ipcRenderer.invoke('db:get', sql, params),
+    write: (statements: Statement[], tables: string[]): Promise<number> => ipcRenderer.invoke('db:write', statements, tables),
+    upsert: (table: string, rows: object[], key: string[], sweep?: boolean, sweepWhere?: Statement): Promise<number> =>
+      ipcRenderer.invoke('db:upsert', table, rows, key, sweep, sweepWhere),
+    onChanged: (listener: (tables: string[]) => void): (() => void) => {
+      const handler = (_e: unknown, tables: string[]) => listener(tables)
+      ipcRenderer.on('db:changed', handler)
+      return () => ipcRenderer.removeListener('db:changed', handler)
+    }
+  },
+  accounts: {
+    list: () => ipcRenderer.invoke('accounts:list'),
+    save: (account: unknown, password?: string): Promise<void> => ipcRenderer.invoke('accounts:save', account, password),
+    setActive: (id?: string): Promise<void> => ipcRenderer.invoke('accounts:setActive', id),
+    password: (id: string): Promise<string | undefined> => ipcRenderer.invoke('accounts:password', id),
+    remove: (id: string): Promise<void> => ipcRenderer.invoke('accounts:remove', id)
+  },
+  log: (level: 'INFO' | 'ERROR', category: string, message: string) => ipcRenderer.send('log', level, category, message),
+  platform: process.platform
+}
+
+export type KnightAPI = typeof api
+contextBridge.exposeInMainWorld('km', api)

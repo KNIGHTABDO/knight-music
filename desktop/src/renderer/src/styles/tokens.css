@@ -1,0 +1,45 @@
+/* Design tokens: port of UI/DesignSystem/Theme.swift (dark, Arpeggi red). */
+:root {
+  --accent: #fa2d48;
+  --accent-rgb: 250, 45, 72;
+  --bg: #000;
+  --bg-elevated: #1c1c1e;
+  --bg-secondary: #1c1c1e;
+  --label: #fff;
+  --label-2: rgba(235, 235, 245, 0.6);
+  --label-3: rgba(235, 235, 245, 0.3);
+  --separator: rgba(84, 84, 88, 0.6);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-2: rgba(118, 118, 128, 0.18);
+
+  --s-xxs: 2px;
+  --s-xs: 4px;
+  --s-s: 8px;
+  --s-m: 12px;
+  --s-l: 16px;
+  --s-xl: 24px;
+  --s-xxl: 32px;
+  --margin: 32px;
+
+  --r-tile: 8px;
+  --r-card: 14px;
+  --r-large: 22px;
+  --r-hero: 28px;
+
+  --font: 'Inter Variable', 'SF Pro Text', system-ui, sans-serif;
+  --f-large-title: 700 34px/41px var(--font);
+  --f-section: 700 22px/28px var(--font);
+  --f-tile-title: 400 15px/20px var(--font);
+  --f-tile-sub: 400 13px/18px var(--font);
+  --f-row-title: 400 17px/22px var(--font);
+  --f-row-sub: 400 15px/20px var(--font);
+  --f-player-title: 600 20px/25px var(--font);
+
+  --sidebar-w: 300px;
+  --titlebar-h: 44px;
+  --mini-h: 64px;
+
+  --spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --snappy: cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}

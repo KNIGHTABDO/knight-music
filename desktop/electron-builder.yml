@@ -1,0 +1,15 @@
+appId: com.knightabdo.knightmusic
+productName: Knight Music
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+linux:
+  target: [AppImage, deb]
+  category: AudioVideo
+  icon: build/icon.png
+  executableName: knight-music
+  desktop:
+    entry:
+      StartupWMClass: knight-music

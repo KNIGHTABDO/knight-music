@@ -1,0 +1,142 @@
+/*
+ * Liquid Glass, rebuilt for Chromium. Layers (like Apple's material):
+ *   1. backdrop: refraction (SVG displacement, #km-refract) + blur + saturation boost
+ *   2. tint: a faint fill so text stays legible over bright artwork
+ *   3. rim: specular highlight on the top-left edge, darker bottom edge, soft outer shadow
+ * Glass is for the navigation/control layer only (sidebar, mini player, toolbar buttons, menus),
+ * never for content rows/tiles. `html.glass-lite` drops refraction when the GPU struggles.
+ */
+:root {
+  --glass-backdrop: url(#km-refract) blur(18px) saturate(190%) brightness(1.06);
+  --glass-backdrop-strong: url(#km-refract-strong) blur(28px) saturate(200%) brightness(1.04);
+  --glass-tint: rgba(30, 30, 34, 0.42);
+  --glass-tint-strong: rgba(24, 24, 28, 0.58);
+  --glass-rim: inset 1px 1px 0 rgba(255, 255, 255, 0.22), inset -1px -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 18px rgba(255, 255, 255, 0.05);
+  --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+html.glass-lite {
+  --glass-backdrop: blur(18px) saturate(190%) brightness(1.06);
+  --glass-backdrop-strong: blur(28px) saturate(200%) brightness(1.04);
+}
+
+.glass {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass-tint);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+/* Specular sheen: brighter at the top, fading out, like light on a curved surface. */
+.glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 38%, rgba(255, 255, 255, 0) 60%);
+  z-index: -1;
+}
+.glass.strong {
+  background: var(--glass-tint-strong);
+  backdrop-filter: var(--glass-backdrop-strong);
+}
+.glass.capsule {
+  border-radius: 999px;
+}
+.glass.circle {
+  border-radius: 50%;
+}
+
+/* .interactive: Apple's glass reacts to touch with a light bloom + slight scale. */
+.glass.interactive {
+  transition: transform 0.35s var(--snappy), background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.glass.interactive::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.16), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.glass.interactive:hover::after {
+  opacity: 1;
+}
+.glass.interactive:active {
+  transform: scale(0.96);
+}
+
+/* Glass buttons (.buttonStyle(.glass) / .glassProminent). */
+.glass-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--label);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--glass-rim), 0 4px 14px rgba(0, 0, 0, 0.25);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  transition: transform 0.25s var(--spring), background 0.2s ease;
+}
+.glass-button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.glass-button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.glass-button.icon {
+  padding: 0;
+  width: 44px;
+}
+.glass-button.small {
+  height: 34px;
+  min-width: 34px;
+  font-size: 14px;
+}
+.glass-button.small.icon {
+  width: 34px;
+}
+.glass-button.prominent {
+  background: rgba(var(--accent-rgb), 0.82);
+  color: #fff;
+}
+.glass-button.tinted {
+  color: var(--accent);
+}
+.glass-button:disabled {
+  opacity: 0.4;
+}
+
+/* Glass groups (GlassEffectContainer): adjacent pieces share one capsule. */
+.glass-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0 4px;
+  height: 44px;
+}
+.glass-group > button {
+  height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--accent);
+  transition: background-color 0.2s ease;
+}
+.glass-group > button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
