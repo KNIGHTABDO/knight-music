@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { useApp } from '@/app/appModel'
-import type { AudioSource, Song } from '../api/models'
+import type { AudioSource, RadioStation, Song } from '../api/models'
 import { log } from '../support/log'
 import { errorMessage, toast } from '../support/toasts'
 
@@ -19,6 +19,10 @@ interface PlayerState {
   repeatMode: RepeatMode
   shuffleEnabled: boolean
   source: AudioSource
+  /** Set while an internet radio station plays (queue is empty then). */
+  radio?: RadioStation
+  /** audiooutput deviceId ('' = system default). */
+  outputDeviceId: string
 }
 
 /**
@@ -37,7 +41,8 @@ export const usePlayer = create<PlayerState>(() => ({
   volume: Number(localStorage.getItem('volume') ?? 1),
   repeatMode: 'off',
   shuffleEnabled: false,
-  source: 'streaming'
+  source: 'streaming',
+  outputDeviceId: localStorage.getItem('outputDeviceId') ?? ''
 }))
 
 export const currentSong = (s: PlayerState = usePlayer.getState()): Song | undefined => s.queue[s.index]
@@ -169,6 +174,43 @@ export const player = {
     if (position === s.index) return
     const queue = s.queue.filter((_, i) => i !== position)
     usePlayer.setState({ queue, index: position < s.index ? s.index - 1 : s.index })
+  },
+
+  /** Moves a queue entry (drag to reorder in Up Next); keeps the current song current. */
+  moveInQueue(from: number, to: number): void {
+    const s = usePlayer.getState()
+    if (from === to || !s.queue[from] || to < 0 || to >= s.queue.length) return
+    const queue = [...s.queue]
+    const [moved] = queue.splice(from, 1)
+    queue.splice(to, 0, moved)
+    const current = currentSong(s)
+    usePlayer.setState({ queue, index: current ? queue.indexOf(current) : s.index })
+  },
+
+  /** Removes everything after the current song. */
+  clearUpNext(): void {
+    const s = usePlayer.getState()
+    usePlayer.setState({ queue: s.queue.slice(0, s.index + 1) })
+  },
+
+  playRadio(station: RadioStation): void {
+    graph()
+    usePlayer.setState({ queue: [], originalQueue: [], index: -1, radio: station, currentTime: 0, duration: 0, source: 'radio' })
+    audio.src = station.streamUrl
+    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: station.name, artist: 'Radio' })
+    void resume()
+  },
+
+  async setOutputDevice(deviceId: string): Promise<void> {
+    graph()
+    try {
+      await (context as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(deviceId)
+      usePlayer.setState({ outputDeviceId: deviceId })
+      localStorage.setItem('outputDeviceId', deviceId)
+    } catch (e) {
+      log.error(`setSinkId: ${errorMessage(e)}`, 'playback')
+      toast(`Could not switch output: ${errorMessage(e)}`, 'error')
+    }
   },
 
   setVolume(volume: number): void {

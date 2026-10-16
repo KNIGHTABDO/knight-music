@@ -18,6 +18,7 @@ import { RadioStations } from '../screens/Radio'
 import { Search } from '../screens/Search'
 import { Settings, SettingsPage } from '../screens/settings/Settings'
 import { Songs } from '../screens/Songs'
+import { useGlobalHotkeys } from './hotkeys'
 import { MiniPlayer } from './MiniPlayer'
 import { Sidebar } from './Sidebar'
 
@@ -75,6 +76,7 @@ export function Shell() {
   const { section, route } = useCurrentRoute()
   const hasSong = !!useCurrentSong()
   const playerOpen = useUI((s) => s.playerOpen)
+  useGlobalHotkeys()
   return (
     <div className={`shell${hasSong ? ' has-mini' : ''}`}>
       <Sidebar />
