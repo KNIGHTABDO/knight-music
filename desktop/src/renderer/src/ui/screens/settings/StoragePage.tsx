@@ -32,10 +32,8 @@ export function StoragePage() {
     let cancelled = false
     const fetchCacheSize = async () => {
       try {
-        if (streamCache && typeof streamCache.sizeBytes === 'function') {
-          const bytes = await streamCache.sizeBytes()
-          if (!cancelled) setStreamCacheBytes(bytes)
-        }
+        const bytes = await streamCache.sizeBytes()
+        if (!cancelled) setStreamCacheBytes(bytes)
       } catch (e) {
         log.error(`streamCache.sizeBytes: ${errorMessage(e)}`, 'storage')
       }
@@ -85,11 +83,9 @@ export function StoragePage() {
 
   const handleClearStreamCache = async () => {
     try {
-      if (streamCache && typeof streamCache.clear === 'function') {
-        await streamCache.clear()
-        setStreamCacheBytes(0)
-        toast('Stream cache cleared', 'info')
-      }
+      await streamCache.clear()
+      setStreamCacheBytes(0)
+      toast('Stream cache cleared', 'info')
     } catch (e) {
       toast(`Failed to clear stream cache: ${errorMessage(e)}`, 'error')
     } finally {
