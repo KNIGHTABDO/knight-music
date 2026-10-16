@@ -1,0 +1,485 @@
+/* Collections styles: Playlists, Genres, Radio Stations, Albums toolbar */
+
+/* ── Playlist Tile & Grid ── */
+.playlists-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 24px;
+  padding-top: 8px;
+}
+
+.playlist-tile {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  border-radius: var(--r-tile);
+  background: transparent;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  transition: transform 0.2s var(--snappy);
+}
+
+.playlist-tile:active {
+  transform: scale(0.97);
+}
+
+.playlist-tile-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--r-tile);
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.playlist-tile-title {
+  margin-top: 8px;
+  font-size: var(--f-tile-title);
+  color: var(--label);
+  font-weight: 500;
+}
+
+.playlist-tile-sub {
+  font-size: var(--f-tile-sub);
+  color: var(--label-2);
+  margin-top: 2px;
+}
+
+/* ── Playlist Detail Screen ── */
+.playlist-detail-header {
+  display: flex;
+  gap: 32px;
+  align-items: flex-end;
+  margin: 8px 0 28px;
+}
+
+.playlist-detail-art {
+  width: 240px;
+  height: 240px;
+  flex: none;
+  border-radius: var(--r-card);
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.playlist-detail-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.playlist-detail-title {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--label);
+  word-break: break-word;
+}
+
+.playlist-detail-owner {
+  font-size: 15px;
+  color: var(--label-2);
+  margin-top: 4px;
+}
+
+.playlist-detail-stats {
+  font-size: 15px;
+  color: var(--label-3);
+  margin-top: 4px;
+}
+
+.playlist-detail-comment {
+  font-size: 14px;
+  color: var(--label-2);
+  margin-top: 8px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.playlist-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+/* ── Drag & Drop Song Row ── */
+.playlist-song-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.playlist-song-row-wrap.dragging {
+  opacity: 0.5;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.playlist-song-row-wrap.drag-over-top {
+  border-top: 2px solid var(--accent);
+}
+
+.playlist-song-row-wrap.drag-over-bottom {
+  border-bottom: 2px solid var(--accent);
+}
+
+.drag-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 48px;
+  cursor: grab;
+  color: var(--label-3);
+  touch-action: none;
+  user-select: none;
+  transition: color 0.2s ease;
+}
+
+.drag-handle:hover {
+  color: var(--label);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+/* ── Inline Glass Modal / Dialog ── */
+.glass-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: fade-in 0.2s ease;
+}
+
+.glass-dialog {
+  width: 440px;
+  max-width: 90vw;
+  border-radius: var(--r-large);
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-shadow: var(--glass-rim), 0 24px 60px rgba(0, 0, 0, 0.6);
+  animation: scale-up 0.25s var(--spring);
+}
+
+.glass-dialog-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--label);
+  margin: 0;
+}
+
+.glass-dialog-desc {
+  font-size: 14px;
+  color: var(--label-2);
+  line-height: 1.4;
+  margin: 0;
+}
+
+.glass-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--label);
+  font-size: 16px;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.glass-dialog-input:focus {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.glass-dialog-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 80px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--label);
+  font-size: 15px;
+  outline: none;
+  resize: vertical;
+  font-family: inherit;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.glass-dialog-textarea:focus {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.glass-dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+/* ── Context Menu (Pop-up) ── */
+.context-menu-popover {
+  position: fixed;
+  z-index: 200;
+  min-width: 180px;
+  border-radius: 14px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: var(--glass-rim), 0 18px 40px rgba(0, 0, 0, 0.6);
+  animation: fade-in 0.15s ease;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--label);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.context-menu-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.context-menu-item.destructive {
+  color: var(--accent);
+}
+
+.context-menu-divider {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px 6px;
+}
+
+/* ── Genres ── */
+.genres-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.genre-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.2s ease;
+  width: 100%;
+}
+
+.genre-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.genre-tile-square {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: var(--r-tile);
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.genre-row-text {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0.5px solid var(--separator);
+  padding-bottom: 8px;
+}
+
+.genre-name {
+  font-size: var(--f-row-title);
+  color: var(--label);
+  font-weight: 500;
+}
+
+.genre-sub {
+  font-size: var(--f-row-sub);
+  color: var(--label-2);
+  margin-top: 2px;
+}
+
+/* ── Genre Detail ── */
+.genre-detail-header {
+  margin: 8px 0 20px;
+}
+
+.genre-detail-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.genre-songs-section {
+  margin-top: 32px;
+}
+
+.see-all-btn {
+  margin-top: 12px;
+  margin-bottom: 24px;
+}
+
+/* ── Radio Stations ── */
+.radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.radio-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.2s ease;
+  width: 100%;
+}
+
+.radio-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.radio-row.active .radio-name {
+  color: var(--accent);
+}
+
+.radio-icon-box {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+.radio-row-text {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0.5px solid var(--separator);
+  padding-bottom: 8px;
+}
+
+.radio-name {
+  font-size: var(--f-row-title);
+  color: var(--label);
+  font-weight: 500;
+}
+
+.radio-sub {
+  font-size: var(--f-row-sub);
+  color: var(--label-2);
+  margin-top: 2px;
+}
+
+.radio-row-actions {
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.radio-row:hover .radio-row-actions {
+  opacity: 1;
+}
+
+/* ── Albums Toolbar ── */
+.albums-toolbar-capsule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+}
+
+.toolbar-segment-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbar-segment-btn:hover {
+  color: var(--label);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.toolbar-segment-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--hairline);
+  margin: 0 2px;
+}
+
+.toolbar-dropdown {
+  position: relative;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes scale-up {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
