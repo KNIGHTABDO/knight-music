@@ -228,6 +228,22 @@ export class SubsonicClient {
     return r.internetRadioStations?.internetRadioStation ?? []
   }
 
+  async createInternetRadioStation(o: { streamUrl: string; name: string; homepageUrl?: string }): Promise<void> {
+    await this.perform('createInternetRadioStation', [['streamUrl', o.streamUrl], ['name', o.name], ['homepageUrl', o.homepageUrl]], false)
+  }
+
+  async updateInternetRadioStation(o: { id: string; streamUrl: string; name: string; homepageUrl?: string }): Promise<void> {
+    await this.perform(
+      'updateInternetRadioStation',
+      [['id', o.id], ['streamUrl', o.streamUrl], ['name', o.name], ['homepageUrl', o.homepageUrl]],
+      false
+    )
+  }
+
+  async deleteInternetRadioStation(id: string): Promise<void> {
+    await this.perform('deleteInternetRadioStation', [['id', id]], false)
+  }
+
   async getLyricsBySongId(id: string): Promise<StructuredLyrics[]> {
     const r = await this.perform<{ lyricsList?: { structuredLyrics?: StructuredLyrics[] } }>('getLyricsBySongId', [['id', id]])
     return r.lyricsList?.structuredLyrics ?? []
@@ -256,6 +272,11 @@ export class SubsonicClient {
     if (!r.playlist) throw SubsonicError.server(0, 'Playlist was not created')
     const { entry, ...playlist } = r.playlist
     return [cleanPlaylist(playlist), (entry ?? []).map(cleanSong)]
+  }
+
+  /** Replaces a playlist's songs in the given order (createPlaylist with playlistId overwrites the entries). */
+  async replacePlaylistSongs(playlistId: string, songIds: string[]): Promise<void> {
+    await this.perform('createPlaylist', [['playlistId', playlistId], ...songIds.map((id): [string, Value] => ['songId', id])], false)
   }
 
   async updatePlaylist(

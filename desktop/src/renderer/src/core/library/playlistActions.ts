@@ -196,30 +196,7 @@ export async function reorderPlaylistEntriesAction(
 
   const newSongIds = reordered.map((e) => e.songId)
   try {
-    // Attempt Subsonic createPlaylist overwrite (the standard OpenSubsonic/Navidrome contract for replacing songs)
-    const anyClient = client as unknown as { perform: (endpoint: string, params: [string, unknown][], idempotent: boolean) => Promise<unknown> }
-    if (typeof anyClient.perform === 'function') {
-      try {
-        await anyClient.perform(
-          'createPlaylist',
-          [['playlistId', playlistId], ...newSongIds.map((id): [string, unknown] => ['songId', id])],
-          false
-        )
-      } catch {
-        // Fallback: updatePlaylist remove all and re-add in order
-        const removeIndexes = prevEntries.map((_, i) => i)
-        await client.updatePlaylist(playlistId, {
-          songIndexesToRemove: removeIndexes,
-          songIdsToAdd: newSongIds
-        })
-      }
-    } else {
-      const removeIndexes = prevEntries.map((_, i) => i)
-      await client.updatePlaylist(playlistId, {
-        songIndexesToRemove: removeIndexes,
-        songIdsToAdd: newSongIds
-      })
-    }
+    await client.replacePlaylistSongs(playlistId, newSongIds)
     log.info(`Reordered playlist ${playlistId}: ${fromIndex} -> ${toIndex}`, 'playlists')
   } catch (error) {
     log.error(`Failed to reorder playlist ${playlistId}, rolling back: ${error}`, 'playlists')
