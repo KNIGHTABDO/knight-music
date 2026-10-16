@@ -1,0 +1,166 @@
+/* Artist Detail Styles */
+
+.artist-hero {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  margin-top: 8px;
+  margin-bottom: 32px;
+}
+
+.artist-hero-art {
+  width: 220px;
+  height: 220px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.5));
+}
+
+.artist-hero-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.artist-hero-title {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.artist-hero-sub {
+  font-size: 15px;
+  color: var(--label-2);
+}
+
+.artist-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.artist-hero-actions .glass-button {
+  min-width: 120px;
+}
+
+.artist-love-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+/* Top songs section */
+.artist-top-songs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.see-all-btn {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: default;
+}
+
+.see-all-btn:hover {
+  text-decoration: underline;
+}
+
+.artist-top-songs-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* About bio section */
+.artist-about-section {
+  margin: 32px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.artist-bio-text {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--label-2);
+  white-space: pre-wrap;
+}
+
+.artist-bio-text.collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.artist-bio-more-btn {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: default;
+  padding: 0;
+}
+
+.artist-bio-more-btn:hover {
+  text-decoration: underline;
+}
+
+/* Similar artists row */
+.similar-artists-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 120px;
+  gap: 20px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 8px;
+  margin: 0 calc(-1 * var(--margin));
+  padding-left: var(--margin);
+  padding-right: var(--margin);
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.similar-artists-row::-webkit-scrollbar {
+  display: none;
+}
+
+.similar-artist-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  cursor: default;
+  background: none;
+  border: none;
+  color: inherit;
+  transition: transform 0.25s var(--spring);
+}
+
+.similar-artist-tile:hover > div:first-child {
+  filter: brightness(1.1);
+}
+
+.similar-artist-tile:active {
+  transform: scale(0.95);
+}
+
+.similar-artist-name {
+  font-size: 14px;
+  font-weight: 600;
+  width: 100%;
+}

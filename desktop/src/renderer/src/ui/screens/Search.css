@@ -1,0 +1,298 @@
+/* Search screen styles */
+
+.search-field-container {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  margin-bottom: 24px;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(35, 35, 40, 0.7);
+  box-shadow: var(--glass-rim), 0 4px 20px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.search-field:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  box-shadow: var(--glass-rim), 0 0 0 2px rgba(var(--accent-rgb), 0.25);
+}
+
+.search-field-icon {
+  color: var(--label-2);
+  flex-shrink: 0;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--label);
+  font-size: 16px;
+  font-family: inherit;
+  outline: none;
+}
+
+.search-input::placeholder {
+  color: var(--label-3);
+}
+
+.search-clear-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--label-2);
+  cursor: default;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.search-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: var(--label);
+}
+
+/* Empty query state */
+.search-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.recent-searches {
+  display: flex;
+  flex-direction: column;
+}
+
+.recent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.recent-clear-all {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: default;
+}
+
+.recent-clear-all:hover {
+  text-decoration: underline;
+}
+
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--label);
+  text-align: left;
+  cursor: default;
+  border-bottom: 0.5px solid var(--separator);
+  transition: background-color 0.15s ease;
+}
+
+.recent-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.recent-item-icon {
+  color: var(--label-3);
+  flex-shrink: 0;
+}
+
+.recent-item-text {
+  flex: 1;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-remove-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--label-3);
+  cursor: default;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.recent-remove-btn:hover {
+  color: var(--label);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Genres Chips */
+.genres-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.genre-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.genre-chip {
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--label);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  transition: background-color 0.2s ease, transform 0.2s var(--spring);
+  cursor: default;
+}
+
+.genre-chip:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.genre-chip:active {
+  transform: scale(0.96);
+}
+
+/* Results View */
+.search-results-container {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.top-result-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(30, 30, 34, 0.6);
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+  cursor: default;
+  transition: background-color 0.2s ease, transform 0.2s var(--spring);
+}
+
+.top-result-card:hover {
+  background: rgba(45, 45, 52, 0.75);
+}
+
+.top-result-card:active {
+  transform: scale(0.98);
+}
+
+.top-result-art {
+  width: 80px;
+  height: 80px;
+  flex-shrink: 0;
+}
+
+.top-result-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.top-result-title {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.top-result-sub {
+  font-size: 15px;
+}
+
+.top-result-meta {
+  font-size: 13px;
+}
+
+.top-result-chevron {
+  color: var(--label-3);
+  margin-left: 8px;
+  flex-shrink: 0;
+}
+
+/* Artists Circles Row */
+.search-artists-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 120px;
+  gap: 20px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 8px;
+  margin: 0 calc(-1 * var(--margin));
+  padding-left: var(--margin);
+  padding-right: var(--margin);
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.search-artists-row::-webkit-scrollbar {
+  display: none;
+}
+
+.search-artist-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  cursor: default;
+  background: none;
+  border: none;
+  color: inherit;
+  transition: transform 0.25s var(--spring);
+}
+
+.search-artist-item:hover > div:first-child {
+  filter: brightness(1.1);
+}
+
+.search-artist-item:active {
+  transform: scale(0.95);
+}
+
+.search-artist-name {
+  font-size: 14px;
+  font-weight: 600;
+  width: 100%;
+}
+
+.search-artist-sub {
+  font-size: 12px;
+}
+
+/* Songs list section */
+.search-songs-list {
+  display: flex;
+  flex-direction: column;
+}
