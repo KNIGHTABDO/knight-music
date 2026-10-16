@@ -1,6 +1,6 @@
-import { createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, normalize, sep } from 'node:path'
+import { dirname, extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, net, protocol } from 'electron'
@@ -105,18 +105,62 @@ export function registerFileProtocolScheme(): void {
   ])
 }
 
+const contentTypes: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.json': 'application/json'
+}
+
+// net.fetch('file://') slices Range requests but answers 200 without Content-Range, which makes
+// <audio> treat the slice as the whole file and restart on every seek; serve 206 ourselves.
 export function handleFileProtocol(): void {
   protocol.handle('km-file', async (req) => {
     try {
-      const rel = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, '')
-      const host = new URL(req.url).host
-      const res = await net.fetch(`file://${resolve(join(host, rel))}`, { headers: req.headers })
-      const headers = new Headers(res.headers)
-      headers.set('Access-Control-Allow-Origin', '*')
-      return new Response(res.body, { status: res.status, headers })
+      const url = new URL(req.url)
+      const path = resolve(join(url.host, decodeURIComponent(url.pathname).replace(/^\/+/, '')))
+      const size = (await stat(path)).size
+      const headers = new Headers({
+        'Access-Control-Allow-Origin': '*',
+        'Accept-Ranges': 'bytes',
+        'Content-Type': contentTypes[extname(path).toLowerCase()] ?? 'application/octet-stream'
+      })
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '')
+      if (!range || (range[1] === '' && range[2] === '')) {
+        headers.set('Content-Length', String(size))
+        return new Response(toWeb(createReadStream(path)), { status: 200, headers })
+      }
+      let start: number
+      let end: number
+      if (range[1] === '') {
+        start = Math.max(0, size - Number(range[2]))
+        end = size - 1
+      } else {
+        start = Number(range[1])
+        end = range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)
+      }
+      if (start >= size || start > end) {
+        headers.set('Content-Range', `bytes */${size}`)
+        return new Response(null, { status: 416, headers })
+      }
+      headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
+      headers.set('Content-Length', String(end - start + 1))
+      return new Response(toWeb(createReadStream(path, { start, end })), { status: 206, headers })
     } catch (e) {
       log.error(`km-file ${req.url}: ${e}`, 'files')
       return new Response(null, { status: 404 })
     }
   })
+}
+
+function toWeb(stream: Readable): ReadableStream<Uint8Array> {
+  return Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>
 }
