@@ -1,9 +1,11 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, session, shell } from 'electron'
+import { handleFileProtocol, registerFileProtocolScheme } from './files'
 import { registerIPC } from './ipc'
 import { log } from './log'
 
 app.setName('Knight Music')
+registerFileProtocolScheme()
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Media keys + MPRIS (XFCE panel, lock screen widgets) come from Chromium's MediaSession integration.
 app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaSessionService')
@@ -52,6 +54,7 @@ function createWindow(): void {
 
 void app.whenReady().then(() => {
   allowCrossOrigin()
+  handleFileProtocol()
   registerIPC()
   createWindow()
   app.on('activate', () => {

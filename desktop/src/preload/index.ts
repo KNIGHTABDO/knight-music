@@ -28,6 +28,19 @@ const api = {
     password: (id: string): Promise<string | undefined> => ipcRenderer.invoke('accounts:password', id),
     remove: (id: string): Promise<void> => ipcRenderer.invoke('accounts:remove', id)
   },
+  /** File store under userData/files; play a stored file via `km-file://<relative path>`. */
+  files: {
+    download: (url: string, rel: string, jobId: string): Promise<number> => ipcRenderer.invoke('files:download', url, rel, jobId),
+    cancel: (jobId: string): Promise<void> => ipcRenderer.invoke('files:cancel', jobId),
+    exists: (rel: string): Promise<boolean> => ipcRenderer.invoke('files:exists', rel),
+    list: (relDir: string): Promise<{ path: string; size: number }[]> => ipcRenderer.invoke('files:list', relDir),
+    remove: (rel: string): Promise<void> => ipcRenderer.invoke('files:remove', rel),
+    onProgress: (listener: (jobId: string, received: number, total: number) => void): (() => void) => {
+      const handler = (_e: unknown, jobId: string, received: number, total: number) => listener(jobId, received, total)
+      ipcRenderer.on('files:progress', handler)
+      return () => ipcRenderer.removeListener('files:progress', handler)
+    }
+  },
   log: (level: 'INFO' | 'ERROR', category: string, message: string) => ipcRenderer.send('log', level, category, message),
   platform: process.platform
 }

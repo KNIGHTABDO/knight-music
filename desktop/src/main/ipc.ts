@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import type { SQLInputValue } from 'node:sqlite'
 import { accounts, type ServerAccount } from './accounts'
+import { files } from './files'
 import { LibraryDatabase, type Row, type Statement } from './db'
 import { log } from './log'
 
@@ -44,6 +45,11 @@ export function registerIPC(): void {
       db().upsert(table, rows, key, sweep, sweepWhere)
   )
 
+  ipcMain.handle('files:download', (e, url: string, rel: string, jobId: string) => files.download(url, rel, jobId, e.sender))
+  ipcMain.handle('files:cancel', (_e, jobId: string) => files.cancel(jobId))
+  ipcMain.handle('files:exists', (_e, rel: string) => files.exists(rel))
+  ipcMain.handle('files:list', (_e, relDir: string) => files.list(relDir))
+  ipcMain.handle('files:remove', (_e, rel: string) => files.remove(rel))
   ipcMain.handle('accounts:list', () => accounts.list())
   ipcMain.handle('accounts:save', (_e, account: ServerAccount, password?: string) => accounts.save(account, password))
   ipcMain.handle('accounts:setActive', (_e, id?: string) => accounts.setActive(id))

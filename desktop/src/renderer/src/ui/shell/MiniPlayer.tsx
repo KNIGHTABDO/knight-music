@@ -1,4 +1,5 @@
 import { Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react'
+import { ui } from '@/app/uiState'
 import { player, useCurrentSong, usePlayer } from '@/core/playback/playerEngine'
 import { Artwork } from '../design/Artwork'
 import { trackGlassPointer } from '../design/GlassFilters'
@@ -11,6 +12,7 @@ export function MiniPlayer() {
   const RepeatIcon = repeatMode === 'one' ? Repeat1 : Repeat
   return (
     <div className="mini-player glass capsule interactive" onPointerMove={trackGlassPointer}>
+      <button className="mini-open" onClick={() => ui.openPlayer()} aria-label="Open player">
       <div className="mini-art">
         <Artwork coverArt={song.coverArt} size={44} radius={8} />
       </div>
@@ -18,6 +20,7 @@ export function MiniPlayer() {
         <div className="one-line mini-title">{song.title}</div>
         <div className="one-line secondary mini-sub">{song.artist}</div>
       </div>
+      </button>
       <div className="mini-controls">
         <button className={`mini-btn${shuffleEnabled ? ' on' : ''}`} onClick={() => player.toggleShuffle()} aria-label="Shuffle">
           <Shuffle size={18} />
