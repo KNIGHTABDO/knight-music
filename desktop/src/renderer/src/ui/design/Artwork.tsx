@@ -5,7 +5,7 @@ import { Music } from 'lucide-react'
 /** Pixel sizes requested from getCoverArt (downsampled server-side, cached by Chromium). */
 export function coverSizeFor(displayPx: number): number {
   const target = displayPx * Math.min(window.devicePixelRatio || 1, 2)
-  return [150, 300, 600, 1000].find((s) => s >= target) ?? 1000
+  return [64, 100, 150, 200, 300, 400, 600, 1000].find((s) => s >= target) ?? 1000
 }
 
 interface Props {
@@ -20,7 +20,6 @@ interface Props {
 /** Square artwork with a soft placeholder and a crossfade once the image decodes (ArtworkView.swift). */
 export const Artwork = memo(function Artwork({ coverArt, size, radius = 'var(--r-tile)', round, className, style }: Props) {
   const client = useApp((s) => s.client)
-  const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const src = coverArt && client ? client.coverArtURL(coverArt, coverSizeFor(size)) : undefined
   return (
@@ -49,9 +48,10 @@ export const Artwork = memo(function Artwork({ coverArt, size, radius = 'var(--r
           loading="lazy"
           decoding="async"
           draggable={false}
-          onLoad={() => setLoaded(true)}
+          // Fade in via the DOM, not state: avoids a React render per cover while scrolling long grids.
+          onLoad={(e) => (e.currentTarget.style.opacity = '1')}
           onError={() => setFailed(true)}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: loaded ? 1 : 0, transition: 'opacity 0.35s ease', display: 'block' }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0, transition: 'opacity 0.35s ease', display: 'block' }}
         />
       )}
     </div>

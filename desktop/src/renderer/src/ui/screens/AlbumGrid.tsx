@@ -26,7 +26,7 @@ export function AlbumGrid({ albums }: { albums: Album[] }) {
     count: rows,
     getScrollElement: () => scroll.current,
     estimateSize: () => tile + TEXT_H + GAP,
-    overscan: 3,
+    overscan: 4,
     useFlushSync: false,
     scrollMargin: box.current?.offsetTop ?? 0
   })
