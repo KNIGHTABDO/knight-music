@@ -2,8 +2,10 @@ import { useApp } from '@/app/appModel'
 import { useUI } from '@/app/uiState'
 import { useAnimatedArtwork } from '@/core/artwork/animatedArtwork'
 import { usePalette } from '@/core/artwork/palette'
+import { usePlayer } from '@/core/playback/playerEngine'
 import type { Song } from '@/core/api/models'
 import { AnimatedArtworkView } from '../design/AnimatedArtwork'
+import { useDocumentHidden } from '../design/useDocumentHidden'
 
 interface Props {
   song?: Song
@@ -20,6 +22,10 @@ export function PlayerBackground({ song }: Props) {
   const playerPanel = useUI((s) => s.playerPanel)
   const animated = useAnimatedArtwork(song)
   const palette = usePalette(song?.coverArt)
+  // Freeze the background while paused or hidden: a running full-screen animation costs ~70% CPU+GPU here.
+  const isPlaying = usePlayer((s) => s.isPlaying)
+  const hidden = useDocumentHidden()
+  const frozen = !isPlaying || hidden
 
   const coverSrc = song?.coverArt && client ? client.coverArtURL(song.coverArt, 300) : undefined
   const videoSrc = animated?.tall ?? animated?.square
@@ -27,9 +33,9 @@ export function PlayerBackground({ song }: Props) {
   return (
     <div className="player-background">
       {videoSrc ? (
-        <AnimatedArtworkView src={videoSrc} className="player-bg-video" />
+        <AnimatedArtworkView src={videoSrc} className="player-bg-video" paused={!isPlaying} />
       ) : palette && palette.colors && palette.colors.length > 0 ? (
-        <div className="player-bg-mesh">
+        <div className={`player-bg-mesh${frozen ? ' is-frozen' : ''}`}>
           <div
             className="player-bg-mesh-radial"
             style={{

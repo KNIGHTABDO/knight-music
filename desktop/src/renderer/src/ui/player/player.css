@@ -85,6 +85,11 @@
   animation: mesh-drift 18s ease-in-out infinite alternate;
 }
 
+.player-bg-mesh.is-frozen .player-bg-mesh-radial {
+  animation-play-state: paused;
+  will-change: auto;
+}
+
 @keyframes mesh-drift {
   0% {
     transform: translate(0, 0) scale(1);
