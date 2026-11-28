@@ -6,6 +6,7 @@ final class RemoteCommands {
     private weak var engine: PlayerEngine?
     private var targets: [(MPRemoteCommand, Any)] = []
     private var seekTask: Task<Void, Never>?
+    /// Bumped whenever a seek loop is cancelled or started, so a finishing old loop never clears a newer one's handle.
     private var seekGeneration = 0
 
     init(engine: PlayerEngine) {
@@ -81,6 +82,7 @@ final class RemoteCommands {
                     guard !Task.isCancelled, !DuetMedia.movieHasFocus, let engine else { break }
                     let maxTime = max(0, engine.duration - 1)
                     let newTime = min(max(engine.currentTime + delta, 0), maxTime)
+                    guard newTime != engine.currentTime else { break }
                     engine.seek(to: newTime)
                 }
                 if let self, seekGeneration == generation { seekTask = nil }
@@ -94,7 +96,8 @@ final class RemoteCommands {
 
     /// Re-sync enabled/active states with the engine (call after queue/song/repeat/shuffle changes).
     func refresh() {
-        guard let engine else { return }
+        // A Streamora movie owns the commands; DuetMedia calls this again when music gets the focus back.
+        guard let engine, !DuetMedia.movieHasFocus else { return }
         let c = MPRemoteCommandCenter.shared()
         let live = engine.currentRadio != nil
         c.nextTrackCommand.isEnabled = !live && engine.hasNext

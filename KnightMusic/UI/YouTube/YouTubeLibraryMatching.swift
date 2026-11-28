@@ -19,7 +19,7 @@ struct YouTubeLibraryMatching: ViewModifier {
 
     private struct Request: Equatable {
         let songs: [Song]
-        let revision: UUID
+        let revision: Int
         let account: Int
     }
 

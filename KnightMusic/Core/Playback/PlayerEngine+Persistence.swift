@@ -168,9 +168,13 @@ extension PlayerEngine {
         guard settings.serverQueueSyncEnabled, !services.isOffline, let server = services.server,
               currentRadio == nil, !order.isEmpty else { return }
         let ids = serverQueueWindowIds()
+        // A YouTube-only queue has nothing the server knows; an empty save would wipe the library queue
+        // on every device.
+        guard !ids.isEmpty else { return }
+        let current = currentSong.flatMap { ids.contains($0.id) ? $0.id : nil }
         do {
-            try await server.savePlayQueue(songIds: ids, currentSongId: currentSong?.id,
-                                           positionMs: Int(currentTime * 1000))
+            try await server.savePlayQueue(songIds: ids, currentSongId: current,
+                                           positionMs: current == nil ? 0 : Int(currentTime * 1000))
         } catch {
             PlaybackLog.logger.error("Saving play queue to server failed: \(error.localizedDescription)")
         }

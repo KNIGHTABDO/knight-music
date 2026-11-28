@@ -2,8 +2,10 @@ import Foundation
 import GRDB
 
 /// One background-built index shared by every visible YouTube list. No network or row-level DB reads.
+/// Holds only the matching columns, so matched songs must be re-read in full before playing them.
 struct YouTubeLibraryIndex: Sendable, Equatable {
-    let revision: UUID
+    /// Content hash of the indexed rows: identical rebuilds compare equal and don't invalidate views.
+    let revision: Int
     private struct MatchFields: Equatable, Sendable {
         let id: String
         let artist: String?
@@ -15,32 +17,42 @@ struct YouTubeLibraryIndex: Sendable, Equatable {
     private var titles: [String: [MatchFields]]
     private var videoIDs: [String: String]
 
-    static let empty = YouTubeLibraryIndex(revision: UUID(), titles: [:], videoIDs: [:])
+    private nonisolated(unsafe) static let videoIDRegex = try! NSRegularExpression(pattern: #"\[([A-Za-z0-9_-]{11})\]"#)
+
+    static let empty = YouTubeLibraryIndex(revision: 0, titles: [:], videoIDs: [:])
 
     init(songs: [Song]) {
-        revision = UUID()
+        var hasher = Hasher()
         titles = [:]
         videoIDs = [:]
         for song in songs where !song.isYouTube {
+            hasher.combine(song.id)
+            hasher.combine(song.title)
+            hasher.combine(song.artist)
+            hasher.combine(song.album)
+            hasher.combine(song.duration)
+            hasher.combine(song.path)
             let fields = MatchFields(id: song.id, artist: song.artist, album: song.album,
                                      duration: song.duration, versions: NavidromeImportCenter.versionTags(song.title))
             titles[Self.titleKey(song.title), default: []].append(fields)
             // Imports retain the source video ID in yt-dlp's [id] filename.
             if let path = song.path,
-               let range = path.range(of: #"\[[A-Za-z0-9_-]{11}\]"#, options: .regularExpression) {
-                videoIDs[String(path[range].dropFirst().dropLast())] = song.id
+               let match = Self.videoIDRegex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)),
+               let range = Range(match.range(at: 1), in: path) {
+                videoIDs[String(path[range])] = song.id
             }
         }
+        revision = hasher.finalize()
     }
 
-    private init(revision: UUID, titles: [String: [MatchFields]], videoIDs: [String: String]) {
+    private init(revision: Int, titles: [String: [MatchFields]], videoIDs: [String: String]) {
         self.revision = revision
         self.titles = titles
         self.videoIDs = videoIDs
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.revision == rhs.revision || (lhs.videoIDs == rhs.videoIDs && lhs.titles == rhs.titles)
+        lhs.revision == rhs.revision
     }
 
     func matches(_ songs: [Song]) -> [String: String] {
@@ -81,6 +93,7 @@ struct YouTubeLibraryIndex: Sendable, Equatable {
 extension LibraryRepository {
     func youTubeLibraryIndex() -> LiveQuery<YouTubeLibraryIndex> {
         query("youtube-library-index", initial: .empty) { db in
+            // Preserve match precedence while observing only the matching columns.
             YouTubeLibraryIndex(songs: try Song.fetchAll(db, sql: """
                 SELECT id, title, artist, album, duration, path FROM song ORDER BY rowid
                 """))

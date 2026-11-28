@@ -113,6 +113,7 @@ extension AppModel {
             s.keepPlayingOnHeadphoneDisconnect = self.settings.keepPlayingOnHeadphoneDisconnect
             s.autoMix = self.settings.autoMixEnabled
             s.autoMixKeepsAlbums = self.settings.autoMixKeepsAlbums
+            s.autoplay = self.settings.autoplayEnabled
             s.replayGain = ReplayGainMode(rawValue: self.settings.replayGainMode.rawValue) ?? .off
             s.scrobblingEnabled = self.settings.scrobblingEnabled
             s.offlineMode = self.isOffline
@@ -153,9 +154,12 @@ extension AppModel {
         addSessionObserver { app in
             ArtworkLoader.configure(provider: app.client)
             let youTubeServer: (@Sendable (String) -> URL?)? = app.client.map { client in { path in client.autoMixURL(path: path) } }
-            Task { await YouTubeConfigStore.shared.setServer(youTubeServer) }
-            if app.client != nil {
-                Task { await YouTubeMusic.shared.scheduleWarmUp() }
+            let revision = app.sessionRevision
+            Task {
+                await YouTubeConfigStore.shared.setServer(youTubeServer, revision: revision)
+                if youTubeServer != nil, revision == app.sessionRevision {
+                    await YouTubeMusic.shared.scheduleWarmUp()
+                }
             }
             app.playbackServices.urls = app.client
             app.playbackServices.server = app.client.map(SubsonicServerActions.init)
@@ -168,7 +172,8 @@ extension AppModel {
                     app.lastConfiguredDatabaseId = dbId
                     app.downloads.configure(services: app.playbackServices, database: db.pool,
                                             ownerId: account.id)
-                    app.player.configure(services: app.playbackServices, downloads: app.downloads, database: db.pool)
+                    app.player.configure(services: app.playbackServices, downloads: app.downloads, database: db.pool,
+                                         accountId: account.id.uuidString)
                     TransferActivityController.shared.attach(app.downloads, database: db.pool)
                 }
             } else {
@@ -202,6 +207,7 @@ extension AppModel {
             _ = settings.keepPlayingOnHeadphoneDisconnect
             _ = settings.autoMixEnabled
             _ = settings.autoMixKeepsAlbums
+            _ = settings.autoplayEnabled
             _ = settings.replayGainMode
             _ = settings.scrobblingEnabled
             _ = settings.syncPlayQueueWithServer

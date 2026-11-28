@@ -58,24 +58,73 @@ struct SavedPosition: Codable, Sendable {
     var entryID: UUID? = nil
 }
 
+/// One queue + position file pair per account, so switching servers never restores another server's songs.
 final class PlayQueueStore: @unchecked Sendable {
-    private let queueURL: URL
-    private let positionURL: URL
+    private let base: URL
+    private let lock = NSLock()
+    private var accountId: String?
     private let ioQueue = DispatchQueue(label: "com.knightabdo.knightmusic.queuestore", qos: .utility)
 
     init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        queueURL = base.appendingPathComponent("PlayQueue.json")
-        positionURL = base.appendingPathComponent("PlayPosition.json")
+    }
+
+    /// Scopes reads/writes to `accountId` (nil: no account, nothing is read or written).
+    func setAccount(_ accountId: String?) {
+        lock.lock()
+        self.accountId = accountId
+        lock.unlock()
+        guard let accountId else { return }
+        ioQueue.sync { adoptLegacyFiles(for: accountId) }
+    }
+
+    /// Deletes the active account's saved queue and position.
+    func removeAll() {
+        guard let urls = currentURLs() else { return }
+        ioQueue.sync {
+            try? FileManager.default.removeItem(at: urls.queue)
+            try? FileManager.default.removeItem(at: urls.position)
+        }
+    }
+
+    /// Deletes a removed account's saved queue and position (not the active account's: the player owns those).
+    func purge(accountId: String) {
+        lock.lock()
+        let isActive = self.accountId == accountId
+        lock.unlock()
+        guard !isActive else { return }
+        let files = urls(for: accountId)
+        ioQueue.async {
+            try? FileManager.default.removeItem(at: files.queue)
+            try? FileManager.default.removeItem(at: files.position)
+        }
+    }
+
+    /// Launch sweep: queue files of accounts that no longer exist (removed before this cleanup, or by a crash).
+    func sweepOrphanedAccounts(keeping accountIds: Set<String>) {
+        let base = self.base
+        ioQueue.async {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: base.path) else { return }
+            for name in names {
+                for prefix in ["PlayQueue-", "PlayPosition-"] where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+                    let id = String(name.dropFirst(prefix.count).dropLast(".json".count))
+                    guard UUID(uuidString: id) != nil, !accountIds.contains(id) else { continue }
+                    try? fm.removeItem(at: base.appendingPathComponent(name))
+                }
+            }
+        }
     }
 
     func save(_ queue: SavedQueue?, synchronous: Bool = false) {
-        write(queue, to: queueURL, synchronous: synchronous)
+        guard let urls = currentURLs() else { return }
+        write(queue, to: urls.queue, synchronous: synchronous)
     }
 
     func save(_ position: SavedPosition, synchronous: Bool = false) {
-        write(position, to: positionURL, synchronous: synchronous)
+        guard let urls = currentURLs() else { return }
+        write(position, to: urls.position, synchronous: synchronous)
     }
 
     struct Snapshot: Sendable {
@@ -89,9 +138,11 @@ final class PlayQueueStore: @unchecked Sendable {
         let signature: QueueSignature?
     }
 
-    func loadSnapshot() -> Snapshot? {
-        ioQueue.sync {
-            guard let saved = read(SavedQueue.self, from: queueURL), !saved.songs.isEmpty else { return nil }
+    func loadSnapshot(accountId: String) -> Snapshot? {
+        let urls = urls(for: accountId)
+        return ioQueue.sync {
+            guard lock.withLock({ self.accountId == accountId }),
+                  let saved = read(SavedQueue.self, from: urls.queue), !saved.songs.isEmpty else { return nil }
             let validIDs = saved.entryIDs.flatMap { ids in
                 ids.count == saved.songs.count && Set(ids).count == ids.count ? ids : nil
             }
@@ -101,7 +152,7 @@ final class PlayQueueStore: @unchecked Sendable {
             let original = saved.originalOrder.map { positions in
                 positions.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
             } ?? entries
-            let position = read(SavedPosition.self, from: positionURL)
+            let position = read(SavedPosition.self, from: urls.position)
             let index = position.flatMap { saved.positionIndex($0) }
             let revision = validIDs == nil ? nil : saved.revision
             let signature = revision.map { _ in
@@ -112,6 +163,32 @@ final class PlayQueueStore: @unchecked Sendable {
                             shuffle: saved.shuffle, position: position,
                             matchingIndex: index, revision: revision, signature: signature)
         }
+    }
+
+    private func currentURLs() -> (queue: URL, position: URL)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let accountId else { return nil }
+        return urls(for: accountId)
+    }
+
+    private func urls(for accountId: String) -> (queue: URL, position: URL) {
+        (base.appendingPathComponent("PlayQueue-\(accountId).json"),
+         base.appendingPathComponent("PlayPosition-\(accountId).json"))
+    }
+
+    /// Before per-account files, one unscoped pair existed; the first account configured afterwards inherits it.
+    private func adoptLegacyFiles(for accountId: String) {
+        let fm = FileManager.default
+        let target = urls(for: accountId)
+        let legacy = (base.appendingPathComponent("PlayQueue.json"), base.appendingPathComponent("PlayPosition.json"))
+        guard fm.fileExists(atPath: legacy.0.path) || fm.fileExists(atPath: legacy.1.path) else { return }
+        if !fm.fileExists(atPath: target.queue.path) {
+            try? fm.moveItem(at: legacy.0, to: target.queue)
+            try? fm.moveItem(at: legacy.1, to: target.position)
+        }
+        try? fm.removeItem(at: legacy.0)
+        try? fm.removeItem(at: legacy.1)
     }
 
     private func write<T: Encodable & Sendable>(_ value: T?, to url: URL, synchronous: Bool = false) {

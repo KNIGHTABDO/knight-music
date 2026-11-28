@@ -306,6 +306,7 @@ extension PlayerEngine {
     func stopPlayer() {
         playbackLoadRevision += 1
         watchdog.itemChanged()
+        remote?.cancelSeeking()
         seekGeneration += 1
         seekTarget = nil
         settleRetempo()
@@ -325,7 +326,6 @@ extension PlayerEngine {
         pendingStartup = nil
         stopPlayer()
         scrobbler.end()
-        remote?.cancelSeeking()
         order = []
         originalOrder = []
         currentIndex = 0
@@ -376,6 +376,7 @@ extension PlayerEngine {
         prepared.youtubeLoader = loader
         item.preferredForwardBufferDuration = resolved.kind == .streaming ? 20 : 0
         prepared.networkChangeCount = services.networkChangeCount?()
+        prepared.preparedBaseURL = services.currentBaseURL?()
         if settings.speedChanged { item.audioTimePitchAlgorithm = .spectral }
         if tap, settings.mixesTransitions || settings.eqEnabled || settings.metersLevel { attachTap(prepared) }
         prepared.observations = [
@@ -630,7 +631,10 @@ extension PlayerEngine {
             guard let self else { return }
             PlaybackLog.logger.info("Audio interruption began")
             self.isInterrupted = !routeDisconnected
-            self.settleAutoMix(keepIncoming: true)
+            // A scheduled mix returns to ready and can be scheduled again after resume.
+            if self.mixSession?.phase == .mixing || self.mixTail != nil {
+                self.settleAutoMix(keepIncoming: true)
+            }
             self.suspendPlayback()
             self.nowPlaying.updatePlayback(elapsed: self.elapsedNow(), rate: 0, state: .interrupted)
         }
@@ -708,6 +712,13 @@ extension PlayerEngine {
         if isPlaying != playing { isPlaying = playing }
         let buffering = playbackAllowed && (watchdog.hasFailure || (tracked == nil && watchdog.isRecovering)
             || isAwaitingAddress || (status == .waitingToPlayAtSpecifiedRate && player.reasonForWaitingToPlay != .noItemToPlay))
+        if let tracked {
+            if buffering {
+                tracked.bufferingStartedAt = tracked.bufferingStartedAt ?? ProcessInfo.processInfo.systemUptime
+            } else {
+                tracked.bufferingStartedAt = nil
+            }
+        }
         if isBuffering != buffering { isBuffering = buffering }
         // While buffering publish rate 0 so the car's progress bar does not run ahead
         let effectiveRate = playing && !buffering && status == .playing ? 1.0 : 0.0
@@ -840,6 +851,7 @@ extension PlayerEngine {
         }
         if playbackAllowed {
             isBuffering = true
+            p.bufferingStartedAt = p.bufferingStartedAt ?? ProcessInfo.processInfo.systemUptime
             nowPlaying.updatePlayback(elapsed: position, rate: 0)
         }
         watchdog.recordFailure(p, position: position, message: message, kind: kind, engine: self)

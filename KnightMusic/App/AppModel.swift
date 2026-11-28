@@ -75,6 +75,13 @@ final class AppModel {
         player = PlayerEngine()
         network.onChange = { [weak self] in self?.networkChanged() }
         library.isOfflineProvider = { [weak self] in self?.isOffline ?? false }
+        downloads.onSongDownloaded = { [weak self] songId, ownerId in
+            // Synced lyrics go into the local cache alongside the offline audio.
+            Task(priority: .background) { @MainActor in
+                guard let self, self.activeAccount?.id.uuidString == ownerId else { return }
+                _ = await self.library.lyrics(songId: songId)
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.library.dropCaches() }
         }
@@ -197,9 +204,10 @@ final class AppModel {
                 self.accounts.touchSync(account.id)
                 Task {
                     guard self.accountActivation == activation else { return }
-                    await self.backup.resumePendingDownloads()
-                    guard self.accountActivation == activation else { return }
+                    // Sync first: a fresh install's restore must land before its pending downloads are resumed.
                     await self.backup.sync()
+                    guard self.accountActivation == activation else { return }
+                    await self.backup.resumePendingDownloads()
                 }
                 // Siri resolves album/artist/playlist names from these parameters; refresh them once the mirror changed.
                 KnightMusicShortcuts.updateParameters()
@@ -259,6 +267,8 @@ final class AppModel {
                 installClient(baseURL: url)
                 notifySessionChanged()
             }
+            // Downloads queued while the probe ran were held back so they bind to the settled host.
+            downloads.addressDidSettle()
             return url
         } else {
             serverReachable = false
@@ -266,10 +276,7 @@ final class AppModel {
         }
     }
 
-    private var syncStatusIndicatesTransportFailure: Bool {
-        guard let message = syncStatus.lastError else { return false }
-        return message.contains("Could not reach") || message.contains("did not respond") || message.contains("not connected")
-    }
+    private var syncStatusIndicatesTransportFailure: Bool { syncStatus.isTransportFailure }
 
     private func networkChanged() {
         player.networkDidChange()
@@ -396,10 +403,11 @@ final class AppModel {
 
     func removeAccount(id: UUID) {
         let wasActive = activeAccount?.id == id
-        if wasActive { teardownSession() }
+        if wasActive { teardownSession(clearPersistedQueue: true) }
         accounts.remove(id)
         addressResolver.forget(accountId: id)
         downloads.purge(ownerId: id.uuidString)
+        player.purgeAccountStorage(accountId: id.uuidString)
         LibraryDatabase.deleteFiles(for: id)
         Task { await SpotlightIndexer.removeAll(accountId: id) }
         guard wasActive else { return }
@@ -420,7 +428,10 @@ final class AppModel {
 
     private func restoreSession() {
         // An empty list may mean the account file failed to load: never sweep everything on that.
-        if !accounts.accounts.isEmpty { downloads.sweepOrphanedOwners(keeping: accounts.accounts.map(\.id)) }
+        if !accounts.accounts.isEmpty {
+            downloads.sweepOrphanedOwners(keeping: accounts.accounts.map(\.id))
+            player.sweepOrphanedAccountStorage(keeping: Set(accounts.accounts.map(\.id.uuidString)))
+        }
         guard let account = accounts.active else { return }
         do {
             try activate(account)
@@ -459,12 +470,16 @@ final class AppModel {
 
     private func installClient(baseURL: URL) {
         guard let account = activeAccount, let password else { return }
+        let activation = accountActivation
         let new = SubsonicClient(
             baseURL: baseURL,
             username: account.username,
             password: password,
             onTransportError: { [weak self] in
-                Task { @MainActor in self?.transportErrorSeen() }
+                Task { @MainActor in
+                    guard let self, self.accountActivation == activation, self.client?.baseURL == baseURL else { return }
+                    self.transportErrorSeen()
+                }
             }
         )
         client = new
@@ -474,11 +489,13 @@ final class AppModel {
         }
     }
 
-    private func teardownSession() {
+    private func teardownSession(clearPersistedQueue: Bool = false) {
         accountActivation &+= 1
-        if activeAccount != nil {
-            downloads.deactivate()
-            player.endAccountPlayback()
+        if activeAccount != nil { downloads.deactivate() }
+        // Before the database closes: the player, scrobbler and stream cache hold its pool.
+        if database != nil {
+            player.deactivate(clearPersistedQueue: clearPersistedQueue)
+            lastConfiguredDatabaseId = nil
         }
         addressResolver.invalidateActiveProbes()
         networkTask?.cancel()

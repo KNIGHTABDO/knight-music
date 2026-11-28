@@ -47,6 +47,9 @@ final class PreparedItem {
     /// Set when the item is an AutoMix incoming song with its blend tempo baked in (item time ≠ song time).
     var warp: TimeWarp?
     var startupTiming: PlaybackStartupTiming?
+    var preparedBaseURL: URL?
+    var handoffAttempt: (network: Int?, base: URL?)?
+    var bufferingStartedAt: TimeInterval?
     var kicks = 0
     var lastKickUptime: TimeInterval = -.infinity
     var startedOnce = false
@@ -194,7 +197,6 @@ final class PlayerEngine {
     /// Cold-launch play tap is waiting for the server address; a second tap pauses instead of being swallowed.
     @ObservationIgnored var isAwaitingAddress = false
     @ObservationIgnored let watchdog = PlaybackWatchdog()
-    @ObservationIgnored var isRetryingHandoff = false
     @ObservationIgnored var interruptionPreventsResume = false
     @ObservationIgnored var lastPlaybackStartedAt: TimeInterval?
     @ObservationIgnored var lastUserPauseRevision = 0
@@ -248,24 +250,27 @@ final class PlayerEngine {
     }
 
     /// Wire collaborators and restore the saved queue (paused). Call once at launch after the database is ready.
-    func configure(services: PlaybackServices, downloads: DownloadManager, database: DatabaseWriter) {
+    func configure(services: PlaybackServices, downloads: DownloadManager, database: DatabaseWriter, accountId: String) {
         self.services = services
         audioSession.updateRoutePreference()
         self.downloads = downloads
         nowPlaying.artwork = services.artwork
-        let cacheGeneration = streamCache.configure(database: database)
+        queueStore.setAccount(accountId)
+        let cacheGeneration = streamCache.configure(database: database, accountId: accountId)
         stationDatabase = database
         scrobbler.configure(services: services, database: database)
         applyVolume()
         applyAudioEffects()
         let revision = playbackLoadRevision
         let queueRevision = queueEditRevision
-        let store = queueStore
         let cache = streamCache
         queueRestoreTask?.cancel()
+        let snapshotTask = Task.detached(priority: .utility) { [queueStore] in
+            queueStore.loadSnapshot(accountId: accountId)
+        }
         queueRestoreTask = Task { [weak self, weak downloads] in
             async let cacheReady: Void = cache.restoreIndex(database: database, generation: cacheGeneration)
-            let snapshot = await Task.detached(priority: .utility) { store.loadSnapshot() }.value
+            let snapshot = await snapshotTask.value
             await downloads?.waitForLocalIndex()
             await cacheReady
             guard !Task.isCancelled, let self else { return }
@@ -281,43 +286,103 @@ final class PlayerEngine {
         }
     }
 
+    /// A non-active account was removed: delete its saved queue and cached songs.
+    func purgeAccountStorage(accountId: String) {
+        queueStore.purge(accountId: accountId)
+        streamCache.purge(accountId: accountId)
+    }
+
+    /// Launch sweep of per-account queue files and stream cache folders whose account no longer exists.
+    func sweepOrphanedAccountStorage(keeping accountIds: Set<String>) {
+        queueStore.sweepOrphanedAccounts(keeping: accountIds)
+        streamCache.sweepOrphanedAccounts(keeping: accountIds)
+    }
+
+    /// Call before the active account's session is torn down (logout or switch): stops playback, releases the
+    /// account's database and empties the in-memory queue so the next account restores its own.
+    /// `clearPersistedQueue` deletes the account's saved queue (signing out); otherwise it is saved for next time.
+    func deactivate(clearPersistedQueue: Bool) {
+        let restoringQueue = queueRestoreTask != nil
+        queueRestoreTask?.cancel()
+        queueRestoreTask = nil
+        pendingStartup = nil
+        isAwaitingAddress = false
+        isScrubbing = false
+        audioSession.cancelActivation()
+        queueSaveTask?.cancel()
+        queueSaveTask = nil
+        serverSaveTask?.cancel()
+        serverSaveTask = nil
+        stationRefillTask?.cancel()
+        stationRefillTask = nil
+        autoMixPlanTask?.cancel()
+        autoMixPlanTask = nil
+        if clearPersistedQueue {
+            queueStore.removeAll()
+        } else if !restoringQueue || !order.isEmpty {
+            saveQueueNow(synchronous: true)
+        }
+        queueStore.setAccount(nil)
+        userWantsPlaying = false
+        releaseStartupWork()
+        stopPlayer()
+        scrobbler.end()
+        scrobbler.deactivate()
+        streamCache.deactivate()
+        stationDatabase = nil
+        order = []
+        originalOrder = []
+        currentIndex = 0
+        currentSong = nil
+        currentRadio = nil
+        stationSeed = nil
+        stashedLibraryQueue = nil
+        plannedMix = nil
+        duration = 0
+        currentTime = 0
+        bufferedFraction = 0
+        formatDescription = ""
+        failedEntryIds = []
+        consecutiveFailures = 0
+        watchdog.resetAccount()
+        lastPlaybackStartedAt = nil
+        shuffleEnabled = false
+        repeatMode = .off
+        playerNotice = nil
+        lastError = nil
+        localSavedAt = nil
+        lastSavedQueueSignature = nil
+        savedQueueRevision = nil
+        queueEditRevision &+= 1
+        serverQueueAvailable = false
+        serverQueuePreview = nil
+        serverQueuePreviewRevision = nil
+        serverQueuePreviewEndpoint = nil
+        serverQueuePreviewActivation = nil
+        nowPlaying.clear()
+        remote?.refresh()
+    }
+
     /// Call when `services.artwork` / `services.urls` / `services.server` were replaced.
     func servicesDidChange() {
         remote?.refresh()
         nowPlaying.artwork = services.artwork
         if !services.isOffline { scrobbler.flushPending() }
-        if !isAwaitingAddress, !services.isOffline, let tracked, tracked.resolved.kind == .streaming,
-           !tracked.entry.song.isYouTube, sourceUsesOldAddress(tracked) {
-            let position = seekTarget ?? elapsedNow()
-            load(index: currentIndex, autoplay: userWantsPlaying, startAt: position, silent: true)
-        } else {
-            checkNextPreparedAddress()
+        if !isAwaitingAddress, !services.isOffline, !DuetMedia.movieHasFocus, !isInterrupted,
+           let tracked, trackedStreamIsStale() {
+            if playbackAllowed {
+                watchdog.tryHandoff(tracked, engine: self, reason: "server address changed")
+            } else if !userWantsPlaying, !watchdog.hasFailure, !isScrubbing, seekTarget == nil {
+                load(index: currentIndex, autoplay: false, startAt: elapsedNow(), silent: true)
+            }
         }
+        checkNextPreparedAddress()
     }
 
-    func endAccountPlayback() {
-        queueRestoreTask?.cancel()
-        queueRestoreTask = nil
-        serverSaveTask?.cancel()
-        queueSaveTask?.cancel()
-        audioSession.cancelActivation()
-        isAwaitingAddress = false
-        userWantsPlaying = false
-        endStation()
-        dismissServerQueue()
-        stashedLibraryQueue = nil
-        stationDatabase = nil
-        failedEntryIds.removeAll()
-        consecutiveFailures = 0
-        lastPlaybackStartedAt = nil
-        localSavedAt = nil
-        shuffleEnabled = false
-        repeatMode = .off
-        lastSavedQueueSignature = nil
-        playerNotice = nil
-        clearPlayback()
-        streamCache.clear()
-        lastError = nil
+    /// The current item streams from a server address that is no longer the resolved one.
+    func trackedStreamIsStale() -> Bool {
+        guard let tracked, tracked.resolved.kind == .streaming, !tracked.entry.song.isYouTube else { return false }
+        return sourceUsesOldAddress(tracked)
     }
 
     /// Call when settings changed (ReplayGain, gapless, quality...).
@@ -330,6 +395,7 @@ final class PlayerEngine {
         if tracked != nil { prepareNext() }
         applySpeed()
         syncCache()
+        refillStationIfNeeded()
     }
 
     /// Pushes the EQ to the audio taps; songs already loaded get a tap when the EQ is switched on.
@@ -357,6 +423,9 @@ final class PlayerEngine {
     func networkDidChange() {
         remote?.refresh()
         watchdog.connectivityChanged()
+        if isBuffering, let tracked {
+            watchdog.tryHandoff(tracked, engine: self, reason: "network path changed while buffering")
+        }
         if let next = nextPrepared,
            (next.entry.song.isYouTube ? services.isInternetOffline : services.isOffline),
            next.resolved.kind == .streaming {
@@ -462,7 +531,7 @@ final class PlayerEngine {
         let wasPlaying = player.timeControlStatus == .playing
         if !userWantsPlaying, let entry = currentEntry { failedEntryIds.remove(entry.id) }
         beginPlayback()
-        guard playbackAllowed else { return }
+        guard playbackAllowed, !isAwaitingAddress, !watchdog.hasActiveWork else { return }
         if tracked == nil || watchdog.hasFailure || tracked?.item.status == .failed {
             watchdog.connectivityChanged()
             if let tracked {
@@ -507,6 +576,11 @@ final class PlayerEngine {
                 let rate = self.isBuffering ? 0.0 : 1.0
                 self.nowPlaying.updatePlayback(elapsed: self.elapsedNow(), rate: rate, state: .playing)
             }
+            return
+        }
+        if trackedStreamIsStale() {
+            PlaybackLog.logger.info("Resume: reloading current song with the newly resolved address")
+            load(index: currentIndex, autoplay: true, startAt: seekTarget ?? elapsedNow(), timing: startup)
             return
         }
         if let tracked, !tracked.startupWorkDone { holdBackgroundCaching(for: tracked) }
@@ -621,6 +695,7 @@ final class PlayerEngine {
         prepareNext()
         remote?.refresh()
         saveQueueSoon()
+        refillStationIfNeeded()
     }
 
     func toggleStarCurrent() {

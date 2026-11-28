@@ -93,7 +93,7 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                 self?.queue.async { [weak self] in
                     guard let self else { return }
                     self.opening = nil
-                    if error is CancellationError {
+                    if Self.isCancellation(error) {
                         if !self.requests.isEmpty { self.open() }
                     } else {
                         self.failAll(error)
@@ -239,7 +239,7 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
             blocks.append(Block(range: range.lowerBound...(range.lowerBound + Int64(chunk.data.count) - 1), data: chunk.data))
             trimBlocks(reserving: reads.keys.reduce(0) { $0 + Int($1.upperBound - $1.lowerBound + 1) })
         case .failure(let error):
-            if !(error is CancellationError),
+            if !Self.isCancellation(error),
                requests.values.contains(where: {
                    $0.dataRequest.map { range.contains($0.currentOffset) } ?? (length == 0)
                }) {
@@ -263,6 +263,7 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
         -> (YTStream, YouTubeRangeTransfer.Chunk) {
         var current = stream
         var retries = 0
+        var renewals = 0
         while true {
             try Task.checkCancellation()
             do {
@@ -276,7 +277,8 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                     chunk = try await YouTubeRangeTransfer.shared.fetch(source, range: range)
                 }
                 return (source, chunk)
-            } catch let YouTubeError.http(status) where [403, 404, 410].contains(status) && current.client != "server" {
+            } catch let YouTubeError.http(status) where [403, 404, 410].contains(status) && current.client != "server" && renewals < 2 {
+                renewals += 1
                 let replacement = try await YouTubeMusic.shared.renew(videoId: videoId, expired: current, status: status)
                 guard sameRepresentation(current, replacement) else { throw YouTubeError.representationChanged }
                 try await Task.sleep(nanoseconds: 250_000_000)
@@ -286,8 +288,27 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                 && retries < 3 {
                 try await Task.sleep(nanoseconds: UInt64(500_000_000) << retries)
                 retries += 1
+            } catch {
+                if !Task.isCancelled, !isCancellation(error) {
+                    if case .http(403)? = error as? YouTubeError {
+                        await YouTubeMusic.shared.reject(videoId: videoId, stream: current)
+                    } else if range.lowerBound == 0 && current.contentLength == nil
+                                || error is URLError || (error as? YouTubeError).map(isHTTPError) == true {
+                        await YouTubeMusic.shared.invalidate(videoId: videoId, matchingURL: current.url)
+                    }
+                }
+                throw error
             }
         }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    private static func isHTTPError(_ error: YouTubeError) -> Bool {
+        if case .http = error { return true }
+        return false
     }
 
     private static func sameRepresentation(_ old: YTStream, _ new: YTStream) -> Bool {

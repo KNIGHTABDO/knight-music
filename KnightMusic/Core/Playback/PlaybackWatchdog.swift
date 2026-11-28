@@ -29,9 +29,11 @@ final class PlaybackWatchdog {
     private var stalledNotification = false
     private var nextSourceCheck: TimeInterval?
     private var delayedPreparation: (id: UUID, until: TimeInterval)?
+    private var handoffHistory: [UUID: [TimeInterval]] = [:]
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var hasFailure: Bool { failure != nil }
+    var hasActiveWork: Bool { work != nil }
     var isRecovering: Bool { hasFailure || nextSourceCheck != nil || work != nil }
 
     func start(engine: PlayerEngine) {
@@ -57,6 +59,15 @@ final class PlaybackWatchdog {
         failure = nil
         nextSourceCheck = nil
         stalledNotification = false
+    }
+
+    func resetAccount() {
+        itemChanged()
+        entryID = nil
+        attempts = 0
+        resetStall()
+        delayedPreparation = nil
+        handoffHistory.removeAll()
     }
 
     func didActivate(_ id: UUID) {
@@ -89,9 +100,55 @@ final class PlaybackWatchdog {
         if let existing = failure, existing.kind != .other || kind == .other { return }
         let failure = Failure(position: position, message: message, kind: kind)
         self.failure = failure
-        if canRecover(engine), work == nil, !engine.isRetryingHandoff {
-            recoverFailure(failure, item: item, engine: engine)
+        if canRecover(engine), work == nil {
+            if !tryHandoff(item, engine: engine, reason: "item failed after a network or address change") {
+                recoverFailure(failure, item: item, engine: engine)
+            }
         }
+    }
+
+    /// Use the same generation and task slot as stall recovery. A failure delivered during the
+    /// address lookup stays recorded until this reload succeeds or the normal failure ladder takes over.
+    @discardableResult
+    func tryHandoff(_ item: PreparedItem, engine: PlayerEngine, reason: String) -> Bool {
+        guard work == nil, canRecover(engine), item === engine.tracked,
+              item.resolved.kind == .streaming, !item.entry.song.isYouTube else { return false }
+        let network = engine.services.networkChangeCount?()
+        let base = engine.services.currentBaseURL?()
+        guard network != item.networkChangeCount || base != item.preparedBaseURL || engine.sourceUsesOldAddress(item) else {
+            return false
+        }
+        if let tried = item.handoffAttempt, tried.network == network, tried.base == base { return false }
+
+        let entry = item.entry
+        if let local = engine.resolve(entry.song), local.kind == .downloaded || local.kind == .cached {
+            PlaybackLog.logger.info("Handoff retry for \(entry.song.title): switching to the local copy")
+            engine.activate(entry: entry, resolved: local, autoplay: true, startAt: failure?.position ?? engine.elapsedNow())
+            engine.checkNextPreparedAddress()
+            return true
+        }
+
+        let time = now
+        handoffHistory = handoffHistory.compactMapValues { attempts in
+            let recent = attempts.filter { time - $0 < 60 }
+            return recent.isEmpty ? nil : recent
+        }
+        let recent = handoffHistory[entry.id] ?? []
+        guard recent.count < 2 else { return false }
+        startWork(engine) { [weak self, weak item] engine, valid in
+            guard let self, let item, valid(), engine.tracked === item else { return }
+            self.handoffHistory[entry.id] = recent + [self.now]
+            PlaybackLog.logger.info("Handoff retry \(recent.count + 1)/2 for \(entry.song.title): \(reason)")
+            _ = await engine.services.reresolveAddress?()
+            guard valid(), engine.tracked === item else { return }
+            item.handoffAttempt = (network, engine.services.currentBaseURL?())
+            guard let resolved = engine.resolve(entry.song),
+                  resolved.kind != .streaming || engine.services.currentBaseURL?() != nil else { return }
+            engine.activate(entry: entry, resolved: resolved, autoplay: true,
+                            startAt: self.failure?.position ?? engine.elapsedNow())
+            engine.checkNextPreparedAddress()
+        }
+        return true
     }
 
     private func select(_ id: UUID) {
@@ -127,16 +184,20 @@ final class PlaybackWatchdog {
                 engine.prepareGaplessNext()
             }
         }
-        guard work == nil, !engine.isRetryingHandoff else { return }
+        guard work == nil else { return }
         guard let item = engine.tracked else {
             if let nextSourceCheck, now >= nextSourceCheck { retryUnavailableSource(engine) }
             return
         }
         select(item.entry.id)
         if let failure {
-            recoverFailure(failure, item: item, engine: engine)
+            if !tryHandoff(item, engine: engine, reason: "deferred item failure") {
+                recoverFailure(failure, item: item, engine: engine)
+            }
             return
         }
+        if engine.isBuffering, let startedAt = item.bufferingStartedAt, now - startedAt > 6,
+           tryHandoff(item, engine: engine, reason: "buffering stalled after a network or address change") { return }
         guard engine.player.currentItem == nil || engine.player.currentItem === item.item else { return }
         let position = engine.elapsedNow()
         let time = now
@@ -200,9 +261,7 @@ final class PlaybackWatchdog {
             if let id = entry.song.youTubeVideoId {
                 await YouTubeMusic.shared.invalidate(videoId: id)
             } else if item.resolved.kind == .streaming, !engine.services.isInternetOffline {
-                let addressChanged = engine.services.currentBaseURL?().map {
-                    !item.resolved.url.absoluteString.hasPrefix($0.absoluteString)
-                } ?? false
+                let addressChanged = engine.sourceUsesOldAddress(item)
                 if engine.services.isOffline || addressChanged || (refreshAddress && self.attempts == 1)
                     || engine.services.networkChangeCount?() != item.networkChangeCount {
                     _ = await engine.services.reresolveAddress?()
@@ -234,17 +293,15 @@ final class PlaybackWatchdog {
 
     private func startWork(_ engine: PlayerEngine,
                            operation: @escaping @MainActor (PlayerEngine, @MainActor () -> Bool) async -> Void) {
-        guard work == nil, !engine.isRetryingHandoff else { return }
+        guard work == nil else { return }
         let generation = self.generation
         let revision = engine.playbackLoadRevision
         let seek = engine.seekGeneration
         let account = AppModel.shared?.accountActivation
         let entry = engine.currentEntry?.id
-        engine.isRetryingHandoff = true
         work = Task { [weak self, weak engine] in
             guard let self, let engine else { return }
             defer {
-                engine.isRetryingHandoff = false
                 if self.generation == generation { self.work = nil }
             }
             await operation(engine) {

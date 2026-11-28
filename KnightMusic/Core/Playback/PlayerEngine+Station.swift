@@ -6,6 +6,14 @@ import GRDB
 extension PlayerEngine {
     private static let stationBatch = 25
     private static let stationLowWater = 3
+    private static let autoplayLowWater = 2
+
+    /// A station, or Autoplay (∞) continuing a finite library/YouTube queue with similar songs.
+    private var autoRefillLowWater: Int? {
+        if stationSeed != nil { return Self.stationLowWater }
+        if settings.autoplay, repeatMode == .off, currentRadio == nil { return Self.autoplayLowWater }
+        return nil
+    }
 
     func startStation(from song: Song) async {
         await startStation(from: song, playing: song)
@@ -19,16 +27,21 @@ extension PlayerEngine {
         stationRefillTask?.cancel()
         stationRefillTask = nil
         play([first], startAt: 0, shuffle: false)
+        // play() may start an Autoplay refill. The station seed owns the first batch.
+        stationRefillTask?.cancel()
         stationSeed = song
         let entry = order.first?.id
         let task = Task {
             let picks = await stationSongs(after: song, excluding: [song.id, first.id])
-            guard !Task.isCancelled, stationSeed?.id == song.id, order.first?.id == entry else { return }
+            guard !Task.isCancelled else { return }
             stationRefillTask = nil
+            guard stationSeed?.id == song.id, order.first?.id == entry else { return }
+            let known = Set(order.map(\.song.id))
+            let fresh = picks.filter { !known.contains($0.id) }
             if picks.isEmpty {
                 report("No similar songs found for \(song.title).")
-            } else {
-                enqueue(picks, next: false)
+            } else if !fresh.isEmpty {
+                enqueue(fresh, next: false)
             }
         }
         stationRefillTask = task
@@ -42,8 +55,8 @@ extension PlayerEngine {
     }
 
     func refillStationIfNeeded() {
-        guard stationSeed != nil, stationRefillTask == nil, let current = currentSong,
-              order.count - currentIndex - 1 < Self.stationLowWater else { return }
+        guard let lowWater = autoRefillLowWater, stationRefillTask == nil, let current = currentSong,
+              order.count - currentIndex - 1 < lowWater else { return }
         stationRefillTask = Task { [weak self] in
             guard let self else { return }
             let known = Set(self.order.map(\.song.id))
@@ -53,8 +66,10 @@ extension PlayerEngine {
             let picks = await self.stationSongs(after: anchor, excluding: excluded)
             guard !Task.isCancelled else { return }
             self.stationRefillTask = nil
-            guard self.stationSeed != nil, !picks.isEmpty else { return }
-            self.enqueue(picks, next: false)
+            guard self.autoRefillLowWater != nil, self.currentSong != nil, !picks.isEmpty else { return }
+            let queued = Set(self.order.map(\.song.id))
+            let fresh = picks.filter { !queued.contains($0.id) }
+            if !fresh.isEmpty { self.enqueue(fresh, next: false) }
         }
     }
 

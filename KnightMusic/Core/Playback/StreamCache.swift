@@ -11,7 +11,7 @@ struct CacheTransfer: Equatable, Sendable, Identifiable {
     var id: String { songId }
 }
 
-/// Disk cache of streamed songs (Caches/StreamCache/). Songs are fetched in parallel with playback at low
+/// Disk cache of streamed songs (Caches/StreamCache/<account id>/). Songs are fetched in parallel with playback at low
 /// priority, using the SAME URL/quality the player streams, then LRU-evicted under the size limit.
 final class StreamCache: @unchecked Sendable {
     private struct Entry {
@@ -30,7 +30,9 @@ final class StreamCache: @unchecked Sendable {
         var urgent = false
     }
 
-    let directory: URL
+    private let root: URL
+    // Access only under lock, or use the generation-scoped snapshot captured by a disk job.
+    private var directory: URL
     private let session: URLSession
     private let lock = NSLock()
     private var index: [String: Entry] = [:]
@@ -58,7 +60,8 @@ final class StreamCache: @unchecked Sendable {
 
     init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        directory = base.appendingPathComponent("StreamCache", isDirectory: true)
+        root = base.appendingPathComponent("StreamCache", isDirectory: true)
+        directory = root
         let config = URLSessionConfiguration.default
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -66,10 +69,13 @@ final class StreamCache: @unchecked Sendable {
         session = URLSession(configuration: config)
     }
 
-    func configure(database: DatabaseWriter) -> UInt64 {
+    func configure(database: DatabaseWriter, accountId: String) -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
+        resetTransfersLocked()
         generation &+= 1
+        directory = root.appendingPathComponent(safeFileComponent(accountId), isDirectory: true)
+        index.removeAll()
         self.database = database
         configured = false
         return generation
@@ -88,8 +94,13 @@ final class StreamCache: @unchecked Sendable {
         var loaded: [String: Entry] = [:]
         var missing: [String] = []
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            excludeFromBackup(directory)
+            let directory = try lock.withLock {
+                guard self.generation == generation else { throw CancellationError() }
+                try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+                excludeFromBackup(root)
+                removeLegacyRootFiles()
+                return self.directory
+            }
             let rows = try database.read { try CachedSongRecord.fetchAll($0) }
             for row in rows {
                 let url = directory.appendingPathComponent(row.relativePath)
@@ -100,6 +111,8 @@ final class StreamCache: @unchecked Sendable {
                     missing.append(row.songId)
                 }
             }
+        } catch is CancellationError {
+            return
         } catch {
             PlaybackLog.logger.error("StreamCache load failed: \(error.localizedDescription)")
             lock.lock()
@@ -115,7 +128,7 @@ final class StreamCache: @unchecked Sendable {
         let known = Set(loaded.values.map(\.relativePath))
         lock.lock()
         guard self.generation == generation else { lock.unlock(); return }
-        lock.unlock()
+        let directory = self.directory
 
         do {
             let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
@@ -126,13 +139,59 @@ final class StreamCache: @unchecked Sendable {
             PlaybackLog.logger.error("StreamCache cleanup failed: \(error.localizedDescription)")
         }
 
-        lock.lock()
-        guard self.generation == generation else { lock.unlock(); return }
         index = loaded
         configured = true
         if !missing.isEmpty { dropRows(missing) }
         lock.unlock()
         pump()
+    }
+
+    func purge(accountId: String) {
+        let folder = root.appendingPathComponent(safeFileComponent(accountId), isDirectory: true)
+        maintenance.async {
+            self.lock.withLock {
+                guard self.directory != folder else { return }
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+    }
+
+    func sweepOrphanedAccounts(keeping accountIds: Set<String>) {
+        let keep = Set(accountIds.map(safeFileComponent))
+        maintenance.async {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: self.root.path) else { return }
+            for name in names where !keep.contains(name) {
+                let folder = self.root.appendingPathComponent(name, isDirectory: true)
+                self.lock.withLock {
+                    guard self.directory != folder,
+                          (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return }
+                    try? fm.removeItem(at: folder)
+                }
+            }
+        }
+    }
+
+    /// Release the old account without deleting its cached tracks.
+    func deactivate() {
+        lock.lock()
+        generation &+= 1
+        resetTransfersLocked()
+        index.removeAll()
+        database = nil
+        directory = root
+        configured = false
+        lock.unlock()
+        report(force: true)
+    }
+
+    /// Files cached before the cache was split per account sit loose in the root; none of them is indexed anymore.
+    private func removeLegacyRootFiles() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+            try? fm.removeItem(at: item)
+        }
     }
 
     // MARK: Lookup
@@ -146,6 +205,11 @@ final class StreamCache: @unchecked Sendable {
         defer { lock.unlock() }
         guard var entry = index[songId], quality == nil || quality?.key == (entry.quality ?? "raw") else { return nil }
         let url = directory.appendingPathComponent(entry.relativePath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            index[songId] = nil
+            dropRows([songId])
+            return nil
+        }
         let previousAccess = entry.lastAccess
         entry.lastAccess = Date()
         index[songId] = entry
@@ -188,6 +252,7 @@ final class StreamCache: @unchecked Sendable {
     /// Queue a background download of `url` for `songId`. No-op if cached, queued or in flight.
     func cache(songId: String, url: URL, quality: StreamQuality, fileExtension: String, limitMB: Int) {
         lock.lock()
+        guard database != nil else { lock.unlock(); return }
         limitBytes = max(limitMB, 0) * 1_048_576
         enqueue(Job(songId: songId, url: url, quality: quality, ext: fileExtension))
         lock.unlock()
@@ -197,6 +262,7 @@ final class StreamCache: @unchecked Sendable {
     /// Like `cache`, but first in line because AutoMix needs a local incoming track.
     func prioritize(songId: String, url: URL, quality: StreamQuality, fileExtension: String, limitMB: Int) {
         lock.lock()
+        guard database != nil else { lock.unlock(); return }
         limitBytes = max(limitMB, 0) * 1_048_576
         enqueue(Job(songId: songId, url: url, quality: quality, ext: fileExtension, urgent: true))
         lock.unlock()
@@ -248,18 +314,28 @@ final class StreamCache: @unchecked Sendable {
 
     func clear() {
         lock.lock()
+        guard database != nil else { lock.unlock(); return }
         generation &+= 1
+        resetTransfersLocked()
+        if !configured {
+            // No transfers can have started. Include files the pending restore has yet to index.
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            deleteFiles((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            configured = true
+        } else {
+            deleteFiles(index.values.map(\.relativePath))
+        }
+        index.removeAll()
+        write { _ = try CachedSongRecord.deleteAll($0) }
+        lock.unlock()
+        report(force: true)
+    }
+
+    private func resetTransfersLocked() {
         for id in Array(active.keys) { cancelLocked(id) }
         queued.removeAll()
         protectedIds.removeAll()
         holdUntil = 0
-        deleteFiles(index.values.map(\.relativePath))
-        index.removeAll()
-        write { _ = try CachedSongRecord.deleteAll($0) }
-        database = nil
-        configured = false
-        lock.unlock()
-        report(force: true)
     }
 
     // MARK: Internals
@@ -358,7 +434,8 @@ final class StreamCache: @unchecked Sendable {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
             PlaybackLog.logger.error("Stream cache download failed for \(job.songId): \(error.localizedDescription)")
-            if !Task.isCancelled { onFailure?("Couldn’t save an upcoming song for playback.") }
+            let current = lock.withLock { self.generation == generation && active[job.songId]?.job.token == job.token }
+            if current, !Task.isCancelled { onFailure?("Couldn’t save an upcoming song for playback.") }
         }
         finish(job)
         pump()
@@ -376,7 +453,6 @@ final class StreamCache: @unchecked Sendable {
 
     private func store(tmp: URL, job: Job, generation: UInt64) {
         let name = "\(job.token.uuidString).\(job.ext)"
-        let dest = directory.appendingPathComponent(name)
         let fm = FileManager.default
         do {
             let size = (try fm.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.intValue ?? 0
@@ -384,6 +460,7 @@ final class StreamCache: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             guard self.generation == generation, active[job.songId]?.job.token == job.token else { return }
+            let dest = directory.appendingPathComponent(name)
             try fm.moveItem(at: tmp, to: dest)
             excludeFromBackup(dest)
             let entry = Entry(relativePath: name, bytes: size, lastAccess: Date(), quality: job.quality.key)

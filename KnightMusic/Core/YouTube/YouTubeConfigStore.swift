@@ -24,6 +24,7 @@ actor YouTubeConfigStore {
     private var lastAttempt: Date = .distantPast
     private var refreshing: Task<Void, Never>?
     private var serverURL: (@Sendable (String) -> URL?)?
+    private var serverRevision = -1
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -38,7 +39,9 @@ actor YouTubeConfigStore {
         }
     }
 
-    func setServer(_ url: (@Sendable (String) -> URL?)?) {
+    func setServer(_ url: (@Sendable (String) -> URL?)?, revision: Int) {
+        guard revision >= serverRevision else { return }
+        serverRevision = revision
         serverURL = url
     }
 

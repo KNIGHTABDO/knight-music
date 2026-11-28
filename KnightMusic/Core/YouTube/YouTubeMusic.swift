@@ -471,6 +471,11 @@ actor YouTubeMusic {
         headOrder.removeAll { $0 == videoId }
     }
 
+    func invalidate(videoId: String, matchingURL: URL) {
+        guard streams[videoId]?.url == matchingURL else { return }
+        invalidate(videoId: videoId)
+    }
+
     func reject(videoId: String, stream: YTStream) {
         guard streams[videoId]?.url == stream.url else { return }
         rejected[videoId, default: [:]][stream.client] = Date().addingTimeInterval(30)
