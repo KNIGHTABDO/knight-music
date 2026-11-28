@@ -212,7 +212,7 @@ final class PlaybackWatchdog {
             if item.resolved.kind == .cached { engine.streamCache.remove(songId: entry.song.id) }
             let resolved = item.isRadio ? item.resolved : engine.recoverySource(for: entry.song, fallback: fallback)
             guard let resolved, !item.isRadio || !engine.services.isInternetOffline else { return }
-            PlaybackLog.logger.info("Reloading \\(entry.song.title) at \\(position)s (fallback=\\(fallback))")
+            PlaybackLog.logger.info("Reloading \(entry.song.title) at \(position)s (fallback=\(fallback))")
             engine.activate(entry: entry, resolved: resolved, autoplay: true, startAt: position)
         }
     }

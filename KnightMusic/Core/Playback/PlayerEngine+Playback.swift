@@ -36,16 +36,22 @@ extension PlayerEngine {
 
     func resolve(_ song: Song) -> ResolvedSource? {
         if let url = downloads?.localFileURL(for: song.id) {
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
             return ResolvedSource(url: url, kind: .downloaded, quality: nil,
                                   description: AudioDescription.make(kind: .downloaded, song: song, quality: nil,
-                                                                     fileExtension: url.pathExtension, fileBytes: bytes))
+                                                                     fileExtension: url.pathExtension,
+                                                                     fileBytes: downloads?.status(for: song.id)?.bytes))
         }
-        if let url = streamCache.cachedFileURL(for: song.id) {
-            let q = streamCache.quality(for: song.id)
+        let preferred = song.isYouTube ? StreamQuality.original : currentQuality()
+        let offline = song.isYouTube ? services.isInternetOffline : services.isOffline || services.urls == nil
+        if let url = streamCache.cachedFileURL(for: song.id, quality: offline ? nil : preferred) {
+            let q = offline ? streamCache.quality(for: song.id) : preferred
             return ResolvedSource(url: url, kind: .cached, quality: q,
                                   description: AudioDescription.make(kind: .cached, song: song, quality: q))
         }
+        return streamingSource(for: song)
+    }
+
+    private func streamingSource(for song: Song) -> ResolvedSource? {
         if song.isYouTube {
             guard !services.isInternetOffline else { return nil }
             guard let url = streamURL(for: song, quality: .original) else { return nil }
@@ -105,7 +111,7 @@ extension PlayerEngine {
     /// Make `index` (or the nearest playable entry) current. Returns false if nothing was playable.
     @discardableResult
     func load(index: Int, autoplay: Bool, startAt: TimeInterval = 0,
-              scanBackward: Bool = false, silent: Bool = false) -> Bool {
+              scanBackward: Bool = false, silent: Bool = false, waitForAddress: Bool = true) -> Bool {
         playbackLoadRevision += 1
         watchdog.itemChanged()
         isAwaitingAddress = false
@@ -114,6 +120,53 @@ extension PlayerEngine {
             return false
         }
         let start = min(max(index, 0), order.count - 1)
+        let entry = order[start]
+        if waitForAddress, autoplay, services.isResolvingAddress?() == true,
+           !entry.song.isYouTube, !isLocal(entry.song) {
+            stopPlayer()
+            scrobbler.end()
+            cancelYouTubePrefetch()
+            streamCache.holdBackground()
+            streamCache.cancelTransfer(songId: entry.song.id)
+            downloads?.prioritizePlayback(songId: entry.song.id, startup: true)
+            let pendingStart: TimeInterval
+            if startAt == 0, currentSong?.id != entry.song.id,
+               let position = longTrackPositions.resumePosition(for: entry.song) {
+                pendingStart = position
+                playerNotice = "Resumed at \(KMFormat.duration(position))"
+            } else {
+                pendingStart = startAt
+            }
+            currentIndex = start
+            currentSong = entry.song
+            currentTime = pendingStart
+            duration = entry.song.durationSeconds
+            bufferedFraction = 0
+            source = .streaming
+            formatDescription = ""
+            nowPlaying.setSong(entry.song, isLive: false, duration: duration, elapsed: pendingStart, rate: 0,
+                               queueIndex: start, queueCount: order.count)
+            isAwaitingAddress = true
+            isBuffering = true
+            let revision = playbackLoadRevision
+            Task { [weak self] in
+                guard let self else { return }
+                await self.services.waitForAddressResolution?(1.5)
+                guard self.playbackLoadRevision == revision, self.isAwaitingAddress else { return }
+                self.isAwaitingAddress = false
+                self.isBuffering = false
+                guard !self.order.isEmpty else {
+                    self.releaseStartupWork()
+                    return
+                }
+                let target = self.order.firstIndex(where: { $0.id == entry.id })
+                self.load(index: target ?? self.currentIndex, autoplay: self.playbackAllowed,
+                          startAt: target == nil ? 0 : pendingStart,
+                          scanBackward: scanBackward, silent: silent, waitForAddress: false)
+                self.saveQueueNow()
+            }
+            return true
+        }
         var sequence: [Int]
         if scanBackward {
             sequence = Array((0...start).reversed())
@@ -133,6 +186,7 @@ extension PlayerEngine {
             return true
         }
         stopPlayer()
+        releaseStartupWork()
         scrobbler.end()
         currentIndex = start
         currentTime = startAt
@@ -179,20 +233,27 @@ extension PlayerEngine {
         player.removeAllItems()
         player.insert(prepared.item, after: nil)
         let shouldPlay = autoplay && playbackAllowed
+        player.automaticallyWaitsToMinimizeStalling = true
+        if shouldPlay { holdBackgroundCaching(for: prepared) }
+        else { releaseStartupWork() }
         publishCurrent(prepared, startAt: startAt, playing: shouldPlay)
         if startAt > 0 { seek(to: startAt) }
         applyVolume()
         if shouldPlay {
             prepared.startRequestedAt = ProcessInfo.processInfo.systemUptime
-            holdBackgroundCaching(for: prepared)
             player.play()
             isPlaying = true
         } else {
             isPlaying = false
             isBuffering = false
         }
-        prepareNext()
-        syncCache()
+        if prepared.startupDeferred {
+            readyForStartupWork(prepared)
+        } else if resolved.kind != .streaming {
+            prepared.startupWorkDone = true
+            prepareNext()
+            syncCache()
+        }
         saveQueueSoon()
     }
 
@@ -202,6 +263,9 @@ extension PlayerEngine {
         if playing { lastPlaybackStartedAt = ProcessInfo.processInfo.systemUptime }
         watchdog.didActivate(p.entry.id)
         let song = p.entry.song
+        if p.resolved.kind == .streaming { streamCache.cancelTransfer(songId: song.id) }
+        downloads?.prioritizePlayback(songId: p.resolved.kind == .streaming ? song.id : nil,
+                                      startup: p.startupDeferred)
         if let outgoing = currentSong, outgoing.id != song.id {
             longTrackPositions.record(outgoing, at: currentTime)
         }
@@ -230,6 +294,7 @@ extension PlayerEngine {
         settleAutoMix(keepIncoming: false)
         tracked?.observations.removeAll()
         nextPrepared?.observations.removeAll()
+        cancelYouTubePrefetch()
         tracked = nil
         nextPrepared = nil
         player.pause()
@@ -254,6 +319,7 @@ extension PlayerEngine {
         nowPlaying.clear()
         remote?.refresh()
         streamCache.retainOnly([])
+        releaseStartupWork()
         saveQueueNow()
     }
 
@@ -271,19 +337,25 @@ extension PlayerEngine {
     // MARK: Gapless preparation
 
     func makeAsset(for resolved: ResolvedSource) -> AVURLAsset {
-        if YouTubeResourceLoader.videoId(in: resolved.url) != nil {
-            let asset = AVURLAsset(url: resolved.url)
-            asset.resourceLoader.setDelegate(YouTubeResourceLoader.shared, queue: YouTubeResourceLoader.shared.queue)
-            return asset
-        }
         guard let headers = resolved.headers, !headers.isEmpty else { return AVURLAsset(url: resolved.url) }
         return AVURLAsset(url: resolved.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
 
     /// `asset` reuses an already loaded asset (a retempo twin); `tap: false` leaves the tap to the caller.
     func makePrepared(entry: QueueEntry, resolved: ResolvedSource, asset: AVAsset? = nil, tap: Bool = true) -> PreparedItem {
-        let item = AVPlayerItem(asset: asset ?? makeAsset(for: resolved))
+        let itemAsset = asset ?? makeAsset(for: resolved)
+        let loader: YouTubeResourceLoader?
+        if let urlAsset = itemAsset as? AVURLAsset, let videoId = YouTubeResourceLoader.videoId(in: resolved.url) {
+            let delegate = YouTubeResourceLoader(videoId: videoId, serverOnly: resolved.url.query == "server=1")
+            urlAsset.resourceLoader.setDelegate(delegate, queue: delegate.queue)
+            loader = delegate
+        } else {
+            loader = nil
+        }
+        let item = AVPlayerItem(asset: itemAsset)
         let prepared = PreparedItem(item: item, entry: entry, resolved: resolved)
+        prepared.youtubeLoader = loader
+        item.preferredForwardBufferDuration = resolved.kind == .streaming ? 20 : 0
         prepared.networkChangeCount = services.networkChangeCount?()
         if settings.speedChanged { item.audioTimePitchAlgorithm = .spectral }
         if tap, settings.mixesTransitions || settings.eqEnabled || settings.metersLevel { attachTap(prepared) }
@@ -312,7 +384,8 @@ extension PlayerEngine {
 
     /// Ensure the player holds exactly [current, next-to-play], and plan an AutoMix transition into it.
     func prepareNext() {
-        guard tracked != nil else { return }
+        guard let tracked, !tracked.startupDeferred else { return }
+        prefetchUpcomingYouTube()
         if let session = mixSession, session.phase != .planned {
             // A transition already under way keeps going as long as its song is still the one up next.
             if settings.mixesTransitions, repeatMode != .one, !endOfSongArmed, let index = naturalNextIndex(),
@@ -330,7 +403,7 @@ extension PlayerEngine {
     }
 
     func prepareGaplessNext() {
-        guard let tracked else { return }
+        guard let tracked, !tracked.startupDeferred else { return }
         // The player may already have moved on to the queued item before its KVO change was delivered:
         // replacing it now would leave the new song playing while the old one stays "current".
         if let next = nextPrepared, player.currentItem === next.item {
@@ -351,7 +424,7 @@ extension PlayerEngine {
     /// A song saved ahead finished after its successor item was already queued as a stream: swap in the local file.
     func refreshGaplessNextIfCached() {
         guard !settings.mixesTransitions, let next = nextPrepared, next.resolved.kind == .streaming,
-              streamCache.contains(next.entry.song.id) else { return }
+              streamCache.contains(next.entry.song.id, quality: next.resolved.quality) else { return }
         prepareGaplessNext()
     }
 
@@ -366,11 +439,13 @@ extension PlayerEngine {
         publishCurrent(next, startAt: 0, playing: playbackAllowed)
         applyVolume()
         if player.currentItem === next.item, next.item.status == .readyToPlay, player.timeControlStatus == .playing {
+            streamCache.releaseHold()
             startupFinished(next)               // gapless handoff: already audible
         } else {
             next.startRequestedAt = ProcessInfo.processInfo.systemUptime
-            holdBackgroundCaching(for: next)
+            if playbackAllowed { holdBackgroundCaching(for: next) }
         }
+        readyForStartupWork(next)
         prepareNext()
         syncCache()
         saveQueueSoon()
@@ -414,25 +489,25 @@ extension PlayerEngine {
     // MARK: Cache feeding
 
     func syncCache() {
+        guard tracked?.startupDeferred != true else { return }
+        let currentID = tracked?.entry.song.id
+        let pinned = tracked?.resolved.kind == .cached ? currentID.map { [$0] } ?? [] : []
+        let quality = currentQuality()
         if settings.savesUpcomingLocally {
             guard settings.streamCacheEnabled, !services.isOffline, currentRadio == nil,
                   services.urls != nil, currentIndex < order.count else {
                 // AutoMix still needs its incoming song as a local file when the stream cache is off.
                 // With AutoMix off nothing is saved ahead: pending background downloads are cancelled.
                 let keep = plannedMix.map { Set([$0.to.id]) } ?? []
-                if !settings.savesUpcomingLocally || !settings.streamCacheEnabled || currentRadio != nil { streamCache.retainOnly(keep) }
+                streamCache.retainOnly(keep.union(pinned))
                 return
             }
             let depth = services.network == .cellular ? 2 : 3
             let upper = min(order.count, currentIndex + depth)
             // YouTube songs stream on demand; saving them ahead is what "Add to Navidrome" is for.
-            // The current song is already streaming: its local copy is queued after the upcoming ones.
-            let window = order[currentIndex..<upper].map(\.song).filter { !$0.isYouTube }
-            let currentId = order[currentIndex].song.id
-            let songs = window.filter { $0.id != currentId } + window.filter { $0.id == currentId }
-            streamCache.retainOnly(Set(songs.map(\.id) + (plannedMix.map { [$0.to.id] } ?? [])))
-            let quality = currentQuality()
-            for song in songs where downloads?.localFileURL(for: song.id) == nil && !streamCache.contains(song.id) {
+            let songs = order[currentIndex..<upper].map(\.song).filter { !$0.isYouTube && $0.id != currentID }
+            streamCache.retainOnly(Set(songs.map(\.id) + pinned + (plannedMix.map { [$0.to.id] } ?? [])))
+            for song in songs where downloads?.localFileURL(for: song.id) == nil && !streamCache.contains(song.id, quality: quality) {
                 guard let url = streamURL(for: song, quality: quality) else { continue }
                 streamCache.cache(songId: song.id, url: url, quality: quality,
                                   fileExtension: cacheExtension(for: song, quality: quality),
@@ -454,17 +529,16 @@ extension PlayerEngine {
         guard networkAllowed, settings.streamCacheEnabled, !services.isOffline, currentRadio == nil,
               services.urls != nil else {
             let keep = plannedMix.map { Set([$0.to.id]) } ?? []
-            streamCache.retainOnly(keep)
+            streamCache.retainOnly(keep.union(pinned))
             return
         }
 
         let start = currentIndex + 1
         let upper = min(order.count, start + 2)
-        let songs = start < upper ? Array(order[start..<upper].map(\.song)).filter { !$0.isYouTube } : []
-        let keep = Set(songs.map(\.id) + (plannedMix.map { [$0.to.id] } ?? []))
+        let songs = start < upper ? order[start..<upper].map(\.song).filter { !$0.isYouTube && $0.id != currentID } : []
+        let keep = Set(songs.map(\.id) + pinned + (plannedMix.map { [$0.to.id] } ?? []))
         streamCache.retainOnly(keep)
-        let quality = currentQuality()
-        for song in songs where downloads?.localFileURL(for: song.id) == nil && !streamCache.contains(song.id) {
+        for song in songs where downloads?.localFileURL(for: song.id) == nil && !streamCache.contains(song.id, quality: quality) {
             guard let url = streamURL(for: song, quality: quality) else { continue }
             streamCache.cache(songId: song.id, url: url, quality: quality,
                               fileExtension: cacheExtension(for: song, quality: quality),
@@ -633,6 +707,7 @@ extension PlayerEngine {
         switch p.item.status {
         case .readyToPlay:
             if p === tracked {
+                readyForStartupWork(p)
                 itemMetricsChanged(p)
             }
         case .failed:
@@ -653,10 +728,15 @@ extension PlayerEngine {
         case .downloaded, .cached:
             if bufferedFraction != 1 { bufferedFraction = 1 }
         case .streaming:
-            guard duration > 0 else { return }
             let end = p.item.loadedTimeRanges.map { $0.timeRangeValue }
                 .map { ($0.start + $0.duration).seconds }.filter { $0.isFinite }.max() ?? 0
-            bufferedFraction = min(max(end / duration, 0), 1)
+            if duration > 0 { bufferedFraction = min(max(end / duration, 0), 1) }
+            let now = p.item.currentTime().seconds
+            if p.item.loadedTimeRanges.map(\.timeRangeValue).contains(where: {
+                $0.start.seconds <= now && ($0.start + $0.duration).seconds - now >= 10
+            }) {
+                runStartupWork(p)
+            }
             kickStartIfBuffered(p)
         case .radio:
             break
@@ -665,22 +745,48 @@ extension PlayerEngine {
 
     // MARK: - Failures and Handoff
 
-    func checkNextPreparedAddress() {
-        // YouTube streams don't go through the server address.
-        guard let next = nextPrepared, next.resolved.kind == .streaming, !next.entry.song.isYouTube,
-              let curBase = services.currentBaseURL?() else { return }
-        if !next.resolved.url.absoluteString.hasPrefix(curBase.absoluteString) {
-            PlaybackLog.logger.info("Re-preparing nextPrepared (\(next.entry.song.title)) because URL points to old address")
-            prepareNext()
+    func sourceUsesOldAddress(_ item: PreparedItem) -> Bool {
+        guard let base = services.currentBaseURL?(),
+              var endpoint = URLComponents(url: base.appendingPathComponent("rest"), resolvingAgainstBaseURL: false) else {
+            return false
         }
+        endpoint.query = nil
+        endpoint.fragment = nil
+        guard let prefix = endpoint.url?.absoluteString else { return false }
+        return !item.resolved.url.absoluteString.hasPrefix(prefix + "/")
+    }
+
+    func checkNextPreparedAddress() {
+        guard let next = nextPrepared, next.resolved.kind == .streaming, !next.entry.song.isYouTube,
+              sourceUsesOldAddress(next) else { return }
+        PlaybackLog.logger.info("Preparing the successor with the new server address")
+        prepareNext()
     }
 
     func handleFailure(_ p: PreparedItem, error: Error? = nil) {
         let error = error ?? p.item.error
         let message = error?.localizedDescription ?? "Audio ended unexpectedly."
         var kind = PlaybackWatchdog.classify(error, httpStatus: p.item.errorLog()?.events.last?.errorStatusCode)
-        if p.resolved.kind == .cached, kind == .decode { kind = .other }
+        if p.resolved.kind == .cached || p.resolved.kind == .downloaded { kind = .other }
         PlaybackLog.logger.error("Item failed (\(p.entry.song.id), \(kind.rawValue)): \(message)")
+        if p.resolved.kind == .downloaded, p === tracked || p === nextPrepared,
+           downloads?.localFileURL(for: p.entry.song.id) == p.resolved.url {
+            if p === tracked {
+                downloads?.prioritizePlayback(songId: p.entry.song.id, startup: playbackAllowed)
+            }
+            downloads?.repairLocalFile(for: p.entry.song, failedURL: p.resolved.url)
+            report("Couldn’t play the offline copy of \(p.entry.song.title). Its replacement was queued.")
+            if p === nextPrepared, player.currentItem === p.item { promoteNext() }
+            if p === tracked, let source = streamingSource(for: p.entry.song) {
+                let position = seekTarget ?? elapsedNow()
+                activate(entry: p.entry, resolved: source, autoplay: userWantsPlaying, startAt: position)
+                return
+            }
+            if p === nextPrepared, player.currentItem !== p.item {
+                prepareNext()
+                return
+            }
+        }
         if p === nextPrepared, player.currentItem !== p.item {
             if p.resolved.kind == .cached { streamCache.remove(songId: p.entry.song.id) }
             if kind == .decode {
@@ -693,6 +799,7 @@ extension PlayerEngine {
         }
         if p === nextPrepared { promoteNext() }
         guard p === tracked else { return }
+        releaseStartupWork()
         if playbackAllowed, retempoJob != nil || mixTail != nil || mixSession.map({ $0.phase != .planned }) == true {
             // A real failure ends a transition using the same handoff as an early outgoing end.
             settleAutoMix(keepIncoming: true)

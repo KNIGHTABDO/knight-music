@@ -82,7 +82,7 @@ final class AppSettings {
         appearance = Appearance(rawValue: string("appearance", "")) ?? .dark
         wifiMaxBitRate = int("wifiMaxBitRate", 0)
         wifiFormat = string("wifiFormat", "raw")
-        cellularMaxBitRate = int("cellularMaxBitRate", 320)
+        cellularMaxBitRate = int("cellularMaxBitRate", 256)
         cellularFormat = string("cellularFormat", "mp3")
         downloadMaxBitRate = int("downloadMaxBitRate", 0)
         downloadFormat = string("downloadFormat", "raw")

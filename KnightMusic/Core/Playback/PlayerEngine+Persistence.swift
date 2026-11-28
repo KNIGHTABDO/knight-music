@@ -14,22 +14,7 @@ extension PlayerEngine {
     }
 
     func computeQueueSignature() -> QueueSignature {
-        guard !order.isEmpty else { return .empty }
-        var orderHasher = Hasher()
-        for entry in order {
-            orderHasher.combine(entry.id)
-        }
-        var origHasher = Hasher()
-        for entry in originalOrder {
-            origHasher.combine(entry.id)
-        }
-        return QueueSignature(
-            count: order.count,
-            orderHash: orderHasher.finalize(),
-            originalOrderHash: origHasher.finalize(),
-            repeatMode: repeatMode,
-            shuffle: shuffleEnabled
-        )
+        QueueSignature.make(order: order, originalOrder: originalOrder, repeatMode: repeatMode, shuffle: shuffleEnabled)
     }
 
     func saveQueueNow(synchronous: Bool = false) {
@@ -72,31 +57,20 @@ extension PlayerEngine {
         lastPositionSave = ProcessInfo.processInfo.systemUptime
     }
 
-    func restoreSavedQueue() {
-        guard order.isEmpty, let saved = queueStore.loadQueue(), !saved.songs.isEmpty else {
+    func restoreSavedQueue(_ snapshot: PlayQueueStore.Snapshot?) {
+        guard order.isEmpty, let snapshot else {
             lastSavedQueueSignature = .empty
             return
         }
-        let hasEntryIDs = saved.entryIDs.map { $0.count == saved.songs.count && Set($0).count == $0.count } ?? false
-        let entries: [QueueEntry]
-        if hasEntryIDs, let ids = saved.entryIDs {
-            entries = zip(saved.songs, ids).map { QueueEntry(song: $0.0, id: $0.1) }
-        } else {
-            entries = saved.songs.map(QueueEntry.init)
-        }
-        order = entries
-        originalOrder = saved.originalOrder.map { positions in
-            positions.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
-        } ?? entries
-        repeatMode = saved.repeatMode
-        shuffleEnabled = saved.shuffle
-        savedQueueRevision = hasEntryIDs ? saved.revision : nil
-        lastSavedQueueSignature = savedQueueRevision == nil ? nil : computeQueueSignature()
-        let position = queueStore.loadPosition()
-        let matchingIndex = position.flatMap { saved.positionIndex($0) }
-        let index = matchingIndex ?? 0
-        let time = matchingIndex == nil ? 0 : max(0, position?.position ?? 0)
-        localSavedAt = matchingIndex == nil ? nil : position?.savedAt
+        order = snapshot.order
+        originalOrder = snapshot.originalOrder
+        repeatMode = snapshot.repeatMode
+        shuffleEnabled = snapshot.shuffle
+        savedQueueRevision = snapshot.revision
+        lastSavedQueueSignature = snapshot.signature
+        let index = snapshot.matchingIndex ?? 0
+        let time = snapshot.matchingIndex == nil ? 0 : max(0, snapshot.position?.position ?? 0)
+        localSavedAt = snapshot.matchingIndex == nil ? nil : snapshot.position?.savedAt
         currentIndex = index
         load(index: index, autoplay: false, startAt: time, silent: true)
     }

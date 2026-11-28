@@ -476,6 +476,10 @@ final class AppModel {
 
     private func teardownSession() {
         accountActivation &+= 1
+        if activeAccount != nil {
+            downloads.deactivate()
+            player.endAccountPlayback()
+        }
         addressResolver.invalidateActiveProbes()
         networkTask?.cancel()
         stopReachabilityRecovery()

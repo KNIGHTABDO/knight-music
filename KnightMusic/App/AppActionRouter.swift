@@ -35,6 +35,9 @@ final class AppActionRouter {
         do {
             switch request.action {
             case "resume":
+                let activation = app.accountActivation
+                await app.player.queueRestoreTask?.value
+                guard app.accountActivation == activation else { return }
                 guard !app.player.order.isEmpty else {
                     ui.showToast("No saved queue to resume")
                     return

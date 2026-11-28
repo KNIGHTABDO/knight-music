@@ -22,6 +22,7 @@ final class StreamCache: @unchecked Sendable {
     }
 
     private struct Job {
+        let token = UUID()
         let songId: String
         let url: URL
         let quality: StreamQuality
@@ -34,17 +35,26 @@ final class StreamCache: @unchecked Sendable {
     private let lock = NSLock()
     private var index: [String: Entry] = [:]
     private var queued: [Job] = []
-    private var active: [String: Task<Void, Never>] = [:]
+    private struct Active {
+        let job: Job
+        let task: Task<Void, Never>
+    }
+
+    private let maintenance = DispatchQueue(label: "com.knightabdo.knightmusic.cache-disk", qos: .utility)
+    private var generation: UInt64 = 0
+    private var configured = false
+    private var active: [String: Active] = [:]
     private var protectedIds: Set<String> = []
     private var limitBytes: Int = 2048 * 1_048_576
     private var database: DatabaseWriter?
     private let maxConcurrent = 3
     private var fractions: [String: Double] = [:]
     private var lastReport: TimeInterval = 0
-    /// Until this uptime, background (non-urgent) jobs wait in the queue: a song is starting to stream.
+    /// A streamed startup holds new cache jobs until audio is ready and has had time to buffer.
     private var holdUntil: TimeInterval = 0
     /// Called (on any thread) whenever what is queued/downloading or its progress changes.
     var onActivity: (@Sendable ([CacheTransfer]) -> Void)?
+    var onFailure: (@Sendable (String) -> Void)?
 
     init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -54,54 +64,88 @@ final class StreamCache: @unchecked Sendable {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
         session = URLSession(configuration: config)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        excludeFromBackup(directory)
     }
 
-    func configure(database: DatabaseWriter) {
-        let rows: [CachedSongRecord]
+    func configure(database: DatabaseWriter) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        generation &+= 1
+        self.database = database
+        configured = false
+        return generation
+    }
+
+    func restoreIndex(database: DatabaseWriter, generation: UInt64) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            maintenance.async {
+                self.loadIndex(database: database, generation: generation)
+                continuation.resume()
+            }
+        }
+    }
+
+    private func loadIndex(database: DatabaseWriter, generation: UInt64) {
+        var loaded: [String: Entry] = [:]
+        var missing: [String] = []
         do {
-            rows = try database.read { try CachedSongRecord.fetchAll($0) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            excludeFromBackup(directory)
+            let rows = try database.read { try CachedSongRecord.fetchAll($0) }
+            for row in rows {
+                let url = directory.appendingPathComponent(row.relativePath)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    loaded[row.songId] = Entry(relativePath: row.relativePath, bytes: row.bytes,
+                                               lastAccess: row.lastAccess, quality: row.quality)
+                } else {
+                    missing.append(row.songId)
+                }
+            }
         } catch {
             PlaybackLog.logger.error("StreamCache load failed: \(error.localizedDescription)")
-            rows = []
+            lock.lock()
+            let current = self.generation == generation
+            if current { configured = true }
+            lock.unlock()
+            if current {
+                onFailure?("Couldn’t load saved stream audio.")
+                pump()
+            }
+            return
         }
-        var missing: [String] = []
+        let known = Set(loaded.values.map(\.relativePath))
         lock.lock()
-        self.database = database
-        index = [:]
-        for row in rows {
-            let url = directory.appendingPathComponent(row.relativePath)
-            if FileManager.default.fileExists(atPath: url.path) {
-                index[row.songId] = Entry(relativePath: row.relativePath, bytes: row.bytes,
-                                          lastAccess: row.lastAccess, quality: row.quality)
-            } else {
-                missing.append(row.songId)
-            }
-        }
-        let known = Set(index.values.map(\.relativePath))
+        guard self.generation == generation else { lock.unlock(); return }
         lock.unlock()
-        if !missing.isEmpty { dropRows(missing) }
-        // Orphans (e.g. interrupted moves) only waste space.
-        if let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+
+        do {
+            let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             for name in files where !known.contains(name) {
-                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
+        } catch {
+            PlaybackLog.logger.error("StreamCache cleanup failed: \(error.localizedDescription)")
         }
+
+        lock.lock()
+        guard self.generation == generation else { lock.unlock(); return }
+        index = loaded
+        configured = true
+        if !missing.isEmpty { dropRows(missing) }
+        lock.unlock()
+        pump()
     }
 
     // MARK: Lookup
 
     func cachedFileURL(for songId: String) -> URL? {
+        cachedFileURL(for: songId, quality: nil)
+    }
+
+    func cachedFileURL(for songId: String, quality: StreamQuality?) -> URL? {
         lock.lock()
         defer { lock.unlock() }
-        guard var entry = index[songId] else { return nil }
+        guard var entry = index[songId], quality == nil || quality?.key == (entry.quality ?? "raw") else { return nil }
         let url = directory.appendingPathComponent(entry.relativePath)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            index[songId] = nil
-            dropRows([songId])
-            return nil
-        }
         let previousAccess = entry.lastAccess
         entry.lastAccess = Date()
         index[songId] = entry
@@ -114,10 +158,11 @@ final class StreamCache: @unchecked Sendable {
     }
 
     /// Side-effect free (does not touch LRU order).
-    func contains(_ songId: String) -> Bool {
+    func contains(_ songId: String, quality: StreamQuality? = nil) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return index[songId] != nil
+        guard let entry = index[songId] else { return false }
+        return quality == nil || quality?.key == (entry.quality ?? "raw")
     }
 
     func quality(for songId: String) -> StreamQuality {
@@ -144,25 +189,42 @@ final class StreamCache: @unchecked Sendable {
     func cache(songId: String, url: URL, quality: StreamQuality, fileExtension: String, limitMB: Int) {
         lock.lock()
         limitBytes = max(limitMB, 0) * 1_048_576
-        let already = index[songId] != nil || active[songId] != nil || queued.contains { $0.songId == songId }
-        if !already {
-            queued.append(Job(songId: songId, url: url, quality: quality, ext: fileExtension))
-        }
+        enqueue(Job(songId: songId, url: url, quality: quality, ext: fileExtension))
         lock.unlock()
         pump()
     }
 
-    /// Like `cache`, but first in line and at normal network priority: AutoMix needs this song as a local file
-    /// before its transition starts.
+    /// Like `cache`, but first in line because AutoMix needs a local incoming track.
     func prioritize(songId: String, url: URL, quality: StreamQuality, fileExtension: String, limitMB: Int) {
         lock.lock()
         limitBytes = max(limitMB, 0) * 1_048_576
-        if index[songId] == nil, active[songId] == nil {
-            queued.removeAll { $0.songId == songId }
-            var job = Job(songId: songId, url: url, quality: quality, ext: fileExtension)
-            job.urgent = true
-            queued.insert(job, at: 0)
+        enqueue(Job(songId: songId, url: url, quality: quality, ext: fileExtension, urgent: true))
+        lock.unlock()
+        pump()
+    }
+
+    private func enqueue(_ job: Job) {
+        let id = job.songId
+        if let entry = index[id], (entry.quality ?? "raw") == job.quality.key { return }
+        if let running = active[id] {
+            if running.job.quality == job.quality, running.job.url == job.url { return }
+            cancelLocked(id)
         }
+        if !job.urgent, queued.contains(where: { $0.songId == id && $0.quality == job.quality && $0.url == job.url }) { return }
+        queued.removeAll { $0.songId == id }
+        queued.insert(job, at: job.urgent ? 0 : queued.count)
+    }
+
+    private func cancelLocked(_ id: String) {
+        active.removeValue(forKey: id)?.task.cancel()
+        fractions[id] = nil
+        urgentIds.remove(id)
+    }
+
+    func cancelTransfer(songId: String) {
+        lock.lock()
+        queued.removeAll { $0.songId == songId }
+        cancelLocked(songId)
         lock.unlock()
         pump()
     }
@@ -172,34 +234,32 @@ final class StreamCache: @unchecked Sendable {
         lock.lock()
         protectedIds = songIds
         queued.removeAll { !songIds.contains($0.songId) }
-        let cancelled = active.filter { !songIds.contains($0.key) }
-        for id in cancelled.keys { active[id] = nil; fractions[id] = nil; urgentIds.remove(id) }
+        for id in Array(active.keys) where !songIds.contains(id) { cancelLocked(id) }
         lock.unlock()
-        for task in cancelled.values { task.cancel() }
         report(force: true)
     }
 
     func remove(songId: String) {
         lock.lock()
-        let entry = index.removeValue(forKey: songId)
-        lock.unlock()
-        if let entry { try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry.relativePath)) }
+        defer { lock.unlock() }
+        if let entry = index.removeValue(forKey: songId) { deleteFiles([entry.relativePath]) }
         dropRows([songId])
     }
 
     func clear() {
         lock.lock()
-        let tasks = Array(active.values)
-        active = [:]
-        queued = []
-        fractions = [:]
-        urgentIds = []
-        let paths = index.values.map(\.relativePath)
-        index = [:]
-        lock.unlock()
-        tasks.forEach { $0.cancel() }
-        for p in paths { try? FileManager.default.removeItem(at: directory.appendingPathComponent(p)) }
+        generation &+= 1
+        for id in Array(active.keys) { cancelLocked(id) }
+        queued.removeAll()
+        protectedIds.removeAll()
+        holdUntil = 0
+        deleteFiles(index.values.map(\.relativePath))
+        index.removeAll()
         write { _ = try CachedSongRecord.deleteAll($0) }
+        database = nil
+        configured = false
+        lock.unlock()
+        report(force: true)
     }
 
     // MARK: Internals
@@ -228,27 +288,21 @@ final class StreamCache: @unchecked Sendable {
         handler(transfers())
     }
 
-    fileprivate func progress(_ songId: String, fraction: Double) {
+    fileprivate func progress(_ songId: String, token: UUID, fraction: Double) {
         lock.lock()
-        fractions[songId] = fraction
+        if active[songId]?.job.token == token { fractions[songId] = fraction }
         lock.unlock()
         report()
     }
 
-    /// Keep background downloads from starting for up to `seconds` (already running ones continue), so a song
-    /// that is starting to stream is not competing with save-ahead for bandwidth. AutoMix's urgent jobs still run.
-    func holdBackground(seconds: TimeInterval) {
+    /// Keep new cache jobs queued while playback gets its initial buffer.
+    func holdBackground() {
         lock.lock()
-        holdUntil = ProcessInfo.processInfo.systemUptime + seconds
+        holdUntil = .infinity
         lock.unlock()
-        Task.detached(priority: .utility) { [weak self] in
-            // A little past the deadline so the re-pump sees the hold as over.
-            try? await Task.sleep(nanoseconds: UInt64((seconds + 0.1) * 1_000_000_000))
-            self?.pump()
-        }
     }
 
-    /// The song started playing: let held downloads go now.
+    /// Resume admitting queued cache jobs.
     func releaseHold() {
         lock.lock()
         let wasHeld = holdUntil > ProcessInfo.processInfo.systemUptime
@@ -260,32 +314,33 @@ final class StreamCache: @unchecked Sendable {
     private func pump() {
         lock.lock()
         let held = ProcessInfo.processInfo.systemUptime < holdUntil
-        while !queued.isEmpty, !held || queued[0].urgent,
+        while configured, !queued.isEmpty, !held,
               active.count < maxConcurrent || (queued[0].urgent && active.count < maxConcurrent + 1) {
             let job = queued.removeFirst()
+            let generation = self.generation
             let task = Task.detached(priority: .utility) { [weak self] in
-                await self?.run(job)
+                await self?.run(job, generation: generation)
                 return
             }
-            active[job.songId] = task
+            active[job.songId] = Active(job: job, task: task)
             if job.urgent { urgentIds.insert(job.songId) }
         }
         lock.unlock()
         report(force: true)
     }
 
-    private func run(_ job: Job) async {
+    private func run(_ job: Job, generation: UInt64) async {
         var request = URLRequest(url: job.url)
         request.networkServiceType = job.urgent ? .responsiveData : .background
         do {
             let tmp: URL
             if let videoId = YouTubeResourceLoader.videoId(in: job.url) {
                 tmp = try await YouTubeAudioDownloader.download(videoId: videoId) { [weak self] fraction in
-                    self?.progress(job.songId, fraction: fraction)
+                    self?.progress(job.songId, token: job.token, fraction: fraction)
                 }
             } else {
                 let (file, response) = try await session.download(for: request,
-                                                                   delegate: TransferProgress(cache: self, songId: job.songId))
+                                                                   delegate: TransferProgress(cache: self, songId: job.songId, token: job.token))
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                     throw URLError(.badServerResponse)
                 }
@@ -296,70 +351,77 @@ final class StreamCache: @unchecked Sendable {
                 }
                 tmp = file
             }
+            defer { try? FileManager.default.removeItem(at: tmp) }
             try Task.checkCancellation()
-            store(tmp: tmp, job: job)
+            store(tmp: tmp, job: job, generation: generation)
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
             PlaybackLog.logger.error("Stream cache download failed for \(job.songId): \(error.localizedDescription)")
+            if !Task.isCancelled { onFailure?("Couldn’t save an upcoming song for playback.") }
         }
-        // A cancelled job was already unregistered by its canceller; a newer job for the same song may own the slots now.
-        if !Task.isCancelled {
-            lock.lock()
+        finish(job)
+        pump()
+    }
+
+    private func finish(_ job: Job) {
+        lock.lock()
+        if active[job.songId]?.job.token == job.token {
             active[job.songId] = nil
             fractions[job.songId] = nil
             urgentIds.remove(job.songId)
-            lock.unlock()
         }
-        pump()
-        report(force: true)
+        lock.unlock()
     }
 
-    private func store(tmp: URL, job: Job) {
-        let name = "\(safeFileComponent(job.songId)).\(job.ext)"
+    private func store(tmp: URL, job: Job, generation: UInt64) {
+        let name = "\(job.token.uuidString).\(job.ext)"
         let dest = directory.appendingPathComponent(name)
         let fm = FileManager.default
         do {
-            try? fm.removeItem(at: dest)
+            let size = (try fm.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.intValue ?? 0
+            guard size > 0 else { throw URLError(.zeroByteResource) }
+            lock.lock()
+            defer { lock.unlock() }
+            guard self.generation == generation, active[job.songId]?.job.token == job.token else { return }
             try fm.moveItem(at: tmp, to: dest)
             excludeFromBackup(dest)
-            let size = (try fm.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.intValue ?? 0
-            guard size > 0 else {
-                try? fm.removeItem(at: dest)
-                return
-            }
             let entry = Entry(relativePath: name, bytes: size, lastAccess: Date(), quality: job.quality.key)
-            lock.lock()
-            index[job.songId] = entry
-            lock.unlock()
+            if let old = index.updateValue(entry, forKey: job.songId) { deleteFiles([old.relativePath]) }
             let record = CachedSongRecord(songId: job.songId, relativePath: name, bytes: size,
                                           lastAccess: entry.lastAccess, quality: entry.quality)
             write { try record.save($0) }
             evictIfNeeded()
         } catch {
             PlaybackLog.logger.error("Stream cache store failed for \(job.songId): \(error.localizedDescription)")
+            onFailure?("Couldn’t save an upcoming song for playback.")
         }
     }
 
+    /// Mutate the index and submit disk/DB changes together, with the cache lock held.
     private func evictIfNeeded() {
-        lock.lock()
         var total = index.values.reduce(0) { $0 + $1.bytes }
+        guard total > limitBytes else { return }
+        let candidates = index.sorted {
+            let leftProtected = protectedIds.contains($0.key)
+            let rightProtected = protectedIds.contains($1.key)
+            return leftProtected == rightProtected ? $0.value.lastAccess < $1.value.lastAccess : !leftProtected
+        }
         var victims: [(String, Entry)] = []
-        if total > limitBytes {
-            let candidates = index.filter { !protectedIds.contains($0.key) }
-                .sorted { $0.value.lastAccess < $1.value.lastAccess }
-            for (id, entry) in candidates where total > limitBytes {
-                victims.append((id, entry))
-                total -= entry.bytes
-            }
-            for (id, _) in victims { index[id] = nil }
+        for (id, entry) in candidates where total > limitBytes {
+            victims.append((id, entry))
+            index[id] = nil
+            total -= entry.bytes
         }
-        lock.unlock()
-        guard !victims.isEmpty else { return }
-        for (_, entry) in victims {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry.relativePath))
+        deleteFiles(victims.map { $0.1.relativePath })
+        dropRows(victims.map { $0.0 })
+    }
+
+    private func deleteFiles(_ paths: [String]) {
+        let directory = self.directory
+        maintenance.async {
+            for path in paths { try? FileManager.default.removeItem(at: directory.appendingPathComponent(path)) }
         }
-        dropRows(victims.map(\.0))
     }
 
     private func dropRows(_ ids: [String]) {
@@ -368,9 +430,9 @@ final class StreamCache: @unchecked Sendable {
 
     private func write(_ work: @escaping @Sendable (Database) throws -> Void) {
         guard let db = database else { return }
-        Task.detached(priority: .utility) {
+        maintenance.async {
             do {
-                try await db.write(work)
+                try db.write(work)
             } catch {
                 PlaybackLog.logger.error("StreamCache db write failed: \(error.localizedDescription)")
             }
@@ -382,17 +444,19 @@ final class StreamCache: @unchecked Sendable {
 private final class TransferProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private weak var cache: StreamCache?
     private let songId: String
+    private let token: UUID
     private var observation: NSKeyValueObservation?
 
-    init(cache: StreamCache, songId: String) {
+    init(cache: StreamCache, songId: String, token: UUID) {
         self.cache = cache
         self.songId = songId
+        self.token = token
     }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         observation = task.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
             guard let self, progress.totalUnitCount > 0 else { return }
-            self.cache?.progress(self.songId, fraction: progress.fractionCompleted)
+            self.cache?.progress(self.songId, token: self.token, fraction: progress.fractionCompleted)
         }
     }
 }

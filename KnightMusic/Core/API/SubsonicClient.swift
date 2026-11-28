@@ -76,6 +76,9 @@ actor SubsonicClient {
         p.add("id", songId)
         if let maxBitRate, maxBitRate > 0 { p.add("maxBitRate", maxBitRate) }
         if let format, !format.isEmpty { p.add("format", format) }
+        if format != "raw", (maxBitRate ?? 0) > 0 || (format?.isEmpty == false) {
+            p.add("estimateContentLength", true)
+        }
         if let timeOffset, timeOffset > 0 { p.add("timeOffset", timeOffset) }
         return makeURL("stream", p.items)
     }

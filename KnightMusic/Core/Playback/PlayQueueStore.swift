@@ -7,6 +7,17 @@ struct QueueSignature: Equatable, Sendable {
     let repeatMode: RepeatMode
     let shuffle: Bool
 
+    static func make(order: [QueueEntry], originalOrder: [QueueEntry], repeatMode: RepeatMode,
+                     shuffle: Bool) -> QueueSignature {
+        guard !order.isEmpty else { return .empty }
+        var orderHasher = Hasher()
+        for entry in order { orderHasher.combine(entry.id) }
+        var originalHasher = Hasher()
+        for entry in originalOrder { originalHasher.combine(entry.id) }
+        return QueueSignature(count: order.count, orderHash: orderHasher.finalize(),
+                              originalOrderHash: originalHasher.finalize(), repeatMode: repeatMode, shuffle: shuffle)
+    }
+
     static let empty = QueueSignature(
         count: 0,
         orderHash: 0,
@@ -67,12 +78,40 @@ final class PlayQueueStore: @unchecked Sendable {
         write(position, to: positionURL, synchronous: synchronous)
     }
 
-    func loadQueue() -> SavedQueue? {
-        ioQueue.sync { read(SavedQueue.self, from: queueURL) }
+    struct Snapshot: Sendable {
+        let order: [QueueEntry]
+        let originalOrder: [QueueEntry]
+        let repeatMode: RepeatMode
+        let shuffle: Bool
+        let position: SavedPosition?
+        let matchingIndex: Int?
+        let revision: UUID?
+        let signature: QueueSignature?
     }
 
-    func loadPosition() -> SavedPosition? {
-        ioQueue.sync { read(SavedPosition.self, from: positionURL) }
+    func loadSnapshot() -> Snapshot? {
+        ioQueue.sync {
+            guard let saved = read(SavedQueue.self, from: queueURL), !saved.songs.isEmpty else { return nil }
+            let validIDs = saved.entryIDs.flatMap { ids in
+                ids.count == saved.songs.count && Set(ids).count == ids.count ? ids : nil
+            }
+            let entries = validIDs.map { ids in
+                zip(saved.songs, ids).map { QueueEntry(song: $0.0, id: $0.1) }
+            } ?? saved.songs.map(QueueEntry.init)
+            let original = saved.originalOrder.map { positions in
+                positions.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+            } ?? entries
+            let position = read(SavedPosition.self, from: positionURL)
+            let index = position.flatMap { saved.positionIndex($0) }
+            let revision = validIDs == nil ? nil : saved.revision
+            let signature = revision.map { _ in
+                QueueSignature.make(order: entries, originalOrder: original, repeatMode: saved.repeatMode,
+                                    shuffle: saved.shuffle)
+            }
+            return Snapshot(order: entries, originalOrder: original, repeatMode: saved.repeatMode,
+                            shuffle: saved.shuffle, position: position,
+                            matchingIndex: index, revision: revision, signature: signature)
+        }
     }
 
     private func write<T: Encodable & Sendable>(_ value: T?, to url: URL, synchronous: Bool = false) {

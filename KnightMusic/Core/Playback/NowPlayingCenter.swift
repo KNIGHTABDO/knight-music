@@ -58,11 +58,6 @@ final class NowPlayingCenter {
             if duration > 0 { next[MPMediaItemPropertyPlaybackDuration] = duration }
         }
 
-        // If the cover is already in the cache, attach it synchronously in the same publish
-        if !isLive, let provider = artwork, let cached = provider.cachedImage(coverArt: song.coverArt, size: 600) {
-            next[MPMediaItemPropertyArtwork] = Self.makeArtwork(image: cached)
-        }
-
         info = next
         publish()
         setPlaybackState(rate > 0 ? .playing : .paused)
@@ -70,10 +65,12 @@ final class NowPlayingCenter {
         guard !isLive, let provider = artwork else { return }
         let id = song.id
         artworkTask = Task { [weak self] in
-            if self?.info[MPMediaItemPropertyArtwork] == nil,
-               let image = await provider.image(coverArt: song.coverArt, size: 600) {
+            if let image = await provider.image(coverArt: song.coverArt, size: 600) {
+                let artwork = await Task.detached(priority: .utility) {
+                    Self.makeArtwork(image: image)
+                }.value
                 guard !Task.isCancelled, self?.currentSongId == id else { return }
-                self?.merge([MPMediaItemPropertyArtwork: Self.makeArtwork(image: image)], songId: id)
+                self?.merge([MPMediaItemPropertyArtwork: artwork], songId: id)
             }
             let entries = await provider.nowPlayingEntries(for: song)
             guard !Task.isCancelled, self?.currentSongId == id, !entries.isEmpty else { return }

@@ -65,6 +65,10 @@ final class DownloadManager {
     @ObservationIgnored private var requestSnapshots: [String: DownloadRequestSnapshot] = [:]
     @ObservationIgnored private var awaitingAcceptance: [String: String] = [:]
     @ObservationIgnored private var ownerId: String?
+    @ObservationIgnored private var indexLoaded = false
+    @ObservationIgnored private var indexTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundHeld = false
+    @ObservationIgnored private var streamingSongId: String?
     @ObservationIgnored private var configurationEpoch: UInt64 = 0
     @ObservationIgnored private var persistenceTail: Task<Void, Never>?
     @ObservationIgnored private var recoveryEpoch: UInt64?
@@ -111,15 +115,44 @@ final class DownloadManager {
         self.services = services
         self.database = database
         let epoch = configurationEpoch
-        let rows: [DownloadRecord]
         ready = false
         receiptsReconciled = false
-        do {
-            rows = try database.read { try DownloadRecord.fetchAll($0) }
-        } catch {
-            PlaybackLog.logger.error("Loading downloads failed: \(error.localizedDescription)")
-            return
+        indexLoaded = false
+        let owner = ownerId.uuidString
+        let directory = self.directory
+        indexTask?.cancel()
+        indexTask = Task { [weak self] in
+            do {
+                let (rows, valid) = try await Task.detached(priority: .utility) {
+                    let rows = try database.read { try DownloadRecord.fetchAll($0) }
+                    let valid = Set(rows.compactMap { row -> String? in
+                        guard row.state == DownloadState.completed.rawValue,
+                              let rel = row.relativePath, rel.hasPrefix(owner + "/"),
+                              let attempt = row.attemptId, rel.contains(attempt),
+                              let size = try? directory.appendingPathComponent(rel)
+                                .resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                              size.isRegularFile == true, (size.fileSize ?? 0) > 0 else { return nil }
+                        return row.songId
+                    })
+                    return (rows, valid)
+                }.value
+                guard let self, !Task.isCancelled, self.configurationEpoch == epoch else { return }
+                self.installIndex(rows, valid: valid, ownerId: ownerId)
+            } catch {
+                guard !Task.isCancelled, let self, self.configurationEpoch == epoch else { return }
+                PlaybackLog.logger.error("Loading downloads failed: \(error.localizedDescription)")
+                AppModel.shared?.player.report("Couldn’t load the offline downloads.")
+            }
         }
+    }
+
+    func waitForLocalIndex() async {
+        await indexTask?.value
+    }
+
+    private func installIndex(_ rows: [DownloadRecord], valid: Set<String>, ownerId: UUID) {
+        indexLoaded = true
+        let epoch = configurationEpoch
         for row in rows {
             addedAt[row.songId] = row.addedAt
             attempts[row.songId] = row.attemptId
@@ -132,7 +165,7 @@ final class DownloadManager {
             case .completed:
                 if let rel = row.relativePath, rel.hasPrefix(ownerId.uuidString + "/"),
                    let attempt = row.attemptId, rel.contains(attempt),
-                   FileManager.default.fileExists(atPath: directory.appendingPathComponent(rel).path) {
+                   valid.contains(row.songId) {
                     attempts[row.songId] = attempt
                     paths[row.songId] = rel
                     statuses[row.songId] = DownloadStatus(state: .completed, progress: 1, bytes: row.bytes, errorMessage: nil)
@@ -175,6 +208,12 @@ final class DownloadManager {
     }
 
     func deactivate() {
+        indexTask?.cancel()
+        indexTask = nil
+        indexLoaded = false
+        deferredWork.removeAll()
+        backgroundHeld = false
+        streamingSongId = nil
         configurationEpoch &+= 1
         ownerId = nil
         database = nil
@@ -202,8 +241,27 @@ final class DownloadManager {
 
     func localFileURL(for songId: String) -> URL? {
         guard statuses[songId]?.state == .completed, let rel = paths[songId] else { return nil }
-        let url = directory.appendingPathComponent(rel)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return directory.appendingPathComponent(rel)
+    }
+
+    func repairLocalFile(for song: Song, failedURL: URL) {
+        guard localFileURL(for: song.id) == failedURL else { return }
+        statuses[song.id] = DownloadStatus(state: .needsRetry, progress: 0, bytes: 0,
+                                           errorMessage: "Replacing damaged offline audio")
+        persist(song.id)
+        Task.detached(priority: .utility) {
+            do { try FileManager.default.removeItem(at: failedURL) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile { }
+            catch { PlaybackLog.logger.error("Removing damaged download failed: \(error.localizedDescription)") }
+        }
+        download(songs: [song], automatic: true)
+    }
+
+    func prioritizePlayback(songId: String?, startup: Bool) {
+        let changed = streamingSongId != songId || backgroundHeld != startup
+        streamingSongId = songId
+        backgroundHeld = startup
+        if changed, !startup { startQueued() }
     }
 
     func downloadedSongs() async -> [Song] {
@@ -232,6 +290,10 @@ final class DownloadManager {
     /// `automatic` is true for auto-download lists: songs the user removed are not brought back.
     func download(songs: [Song], automatic: Bool = false) {
         guard let ownerId, let database else { return }
+        guard ready else {
+            whenReady { [weak self] in self?.download(songs: songs, automatic: automatic) }
+            return
+        }
         let settings = services.settings
         var captured: [String: String] = [:]
         // YouTube songs are saved with "Add to Navidrome" instead; offline copies live in the stream cache.
@@ -392,7 +454,7 @@ final class DownloadManager {
     // MARK: Internals
 
     private func recoverTransfers(ownerId: String, epoch: UInt64) async {
-        guard self.ownerId == ownerId, configurationEpoch == epoch,
+        guard indexLoaded, self.ownerId == ownerId, configurationEpoch == epoch,
               recoveryEpoch != epoch else { return }
         recoveryEpoch = epoch
         defer { if recoveryEpoch == epoch { recoveryEpoch = nil } }
@@ -517,7 +579,7 @@ final class DownloadManager {
     }
 
     private func startQueued() {
-        guard ready, receiptsReconciled, let urls = services.urls, !services.isOffline else { return }
+        guard !backgroundHeld, ready, receiptsReconciled, let urls = services.urls, !services.isOffline else { return }
         guard let ownerId else { return }
         // A task bakes its host (LAN vs Tailscale) in at creation: wait until the address has settled.
         if services.isResolvingAddress?() == true { return }
@@ -531,9 +593,9 @@ final class DownloadManager {
         let foregroundLimit = min(Self.maxForegroundAdmission, pending.count + active.count)
         let limit = UIApplication.shared.applicationState == .active
             ? foregroundLimit : min(Self.maxBackgroundRefill, pending.count + active.count)
-        while active.count < limit, !pending.isEmpty {
-            let id = pending.removeFirst()
-            guard awaitingAcceptance[id] == nil else { pending.append(id); break }
+        while active.count < limit,
+              let index = pending.firstIndex(where: { $0 != streamingSongId && awaitingAcceptance[$0] == nil }) {
+            let id = pending.remove(at: index)
             guard active[id] == nil else { continue }
             guard statuses[id] != nil, let rel = paths[id] else { continue }
             let snapshot = requestSnapshots[id] ?? DownloadRequestSnapshot(

@@ -1,23 +1,36 @@
 import AVFoundation
 import Foundation
 
-/// Plays `kmyt://<videoId>/audio.m4a` URLs. Resolving a YouTube stream takes network calls, and its media
-/// servers want the minting client's user agent and bounded ranges, so AVPlayer reads through this loader
-/// instead of fetching a googlevideo URL itself. A URL that expires or gets blocked mid-song is re-minted.
+/// One delegate and byte cache per AVPlayer item. The delegate queue owns all playback requests.
 final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
-    static let shared = YouTubeResourceLoader()
     static let scheme = "kmyt"
-
     let queue = DispatchQueue(label: "com.knightabdo.knightmusic.youtube-loader")
-    private let session: URLSession
-    private let lock = NSLock()
-    private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    private override init() {
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration)
+    private struct Block {
+        let range: ClosedRange<Int64>
+        let data: Data
+    }
+
+    private let videoId: String
+    private let serverOnly: Bool
+    private var requests: [ObjectIdentifier: AVAssetResourceLoadingRequest] = [:]
+    private var opening: Task<Void, Never>?
+    private var reads: [ClosedRange<Int64>: Task<Void, Never>] = [:]
+    private var blocks: [Block] = []
+    private var stream: YTStream?
+    private var length: Int64 = 0
+    private var entityTag: String?
+    private var delivered = false
+    private var progressiveRange: ClosedRange<Int64>?
+
+    init(videoId: String, serverOnly: Bool) {
+        self.videoId = videoId
+        self.serverOnly = serverOnly
+    }
+
+    deinit {
+        opening?.cancel()
+        for task in reads.values { task.cancel() }
     }
 
     static func url(videoId: String, serverOnly: Bool = false) -> URL? {
@@ -28,194 +41,253 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
     static func videoId(in url: URL) -> String? { url.scheme == scheme ? url.host : nil }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
-                        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
-        guard let url = loadingRequest.request.url, let videoId = Self.videoId(in: url) else { return false }
-        let key = ObjectIdentifier(loadingRequest)
-        let serverOnly = url.query == "server=1"
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
-            await self?.serve(loadingRequest, videoId: videoId, serverOnly: serverOnly)
-            self?.finished(key)
-        }
-        lock.lock()
-        tasks[key] = task
-        lock.unlock()
+                        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
+        requests[ObjectIdentifier(request)] = request
+        if stream != nil { drain() }
+        else if opening == nil { open() }
         return true
     }
 
-    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
-        let key = ObjectIdentifier(loadingRequest)
-        lock.lock()
-        let task = tasks.removeValue(forKey: key)
-        lock.unlock()
-        task?.cancel()
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest) {
+        requests[ObjectIdentifier(request)] = nil
+        if requests.isEmpty {
+            opening?.cancel()
+            for task in reads.values { task.cancel() }
+        }
     }
 
-    private func finished(_ key: ObjectIdentifier) {
-        lock.lock()
-        tasks[key] = nil
-        lock.unlock()
-    }
-
-    private func serve(_ request: AVAssetResourceLoadingRequest, videoId: String, serverOnly: Bool) async {
-        do {
-            var stream: YTStream
-            if serverOnly {
-                let config = await YouTubeConfigStore.shared.current()
-                if config.disabled { throw YouTubeError.disabled(config.message) }
-                guard let fallback = await YouTubeMusic.shared.serverStream(videoId: videoId) else {
-                    throw YouTubeError.unavailable("The YouTube audio fallback server isn’t configured.")
+    private func open() {
+        let videoId = self.videoId
+        let serverOnly = self.serverOnly
+        opening = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let stream: YTStream
+                if serverOnly {
+                    let config = await YouTubeConfigStore.shared.current()
+                    if config.disabled { throw YouTubeError.disabled(config.message) }
+                    guard let fallback = await YouTubeMusic.shared.serverStream(videoId: videoId) else {
+                        throw YouTubeError.unavailable("The YouTube audio fallback server isn’t configured.")
+                    }
+                    stream = fallback
+                } else {
+                    stream = try await YouTubeMusic.shared.stream(videoId: videoId)
                 }
-                stream = fallback
-            } else {
-                stream = try await YouTubeMusic.shared.stream(videoId: videoId)
+                let head = await YouTubeMusic.shared.head(videoId: videoId, url: stream.url)
+                try Task.checkCancellation()
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    self.opening = nil
+                    self.stream = stream
+                    self.length = head?.total ?? stream.contentLength ?? 0
+                    if let head, !head.data.isEmpty {
+                        self.entityTag = head.entityTag
+                        self.blocks = [Block(range: 0...(Int64(head.data.count) - 1), data: head.data)]
+                    }
+                    self.drain()
+                }
+            } catch {
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    self.opening = nil
+                    if error is CancellationError {
+                        if !self.requests.isEmpty { self.open() }
+                    } else {
+                        self.failAll(error)
+                    }
+                }
             }
-            let length: Int64
-            if let known = stream.contentLength {
-                length = known
-            } else {
-                length = try await Self.probeLength(stream, session: session)
-            }
-            guard length > 0 else { throw YouTubeError.invalidResponse }
+        }
+    }
+
+    private func drain() {
+        guard let stream, !requests.isEmpty else { return }
+        if length <= 0 {
+            read(0...((64 << 10) - 1), from: stream)
+            return
+        }
+        var demand: [Int64] = []
+        for (key, request) in Array(requests) {
             if let info = request.contentInformationRequest {
                 info.contentType = AVFileType.m4a.rawValue
                 info.contentLength = length
                 info.isByteRangeAccessSupported = true
             }
-            guard let dataRequest = request.dataRequest else {
-                request.finishLoading()
-                return
-            }
-            var offset = dataRequest.currentOffset
-            let requestedLength = Int64(dataRequest.requestedLength)
-            guard offset >= 0, dataRequest.requestedOffset >= 0, requestedLength >= 0 else {
-                throw YouTubeError.invalidResponse
-            }
-            if offset == length || (requestedLength == 0 && !dataRequest.requestsAllDataToEndOfResource) {
-                request.finishLoading()
-                return
-            }
-            guard offset >= dataRequest.requestedOffset, offset < length else { throw YouTubeError.invalidResponse }
-            let end: Int64
-            if dataRequest.requestsAllDataToEndOfResource {
-                end = length - 1
-            } else {
-                let (requestedEnd, overflow) = dataRequest.requestedOffset.addingReportingOverflow(requestedLength - 1)
-                guard !overflow else { throw YouTubeError.invalidResponse }
-                end = min(length - 1, requestedEnd)
-            }
-            guard offset <= end else { throw YouTubeError.invalidResponse }
-            var renewed = false
-            var entityTag: String?
-            // Small first read so playback starts quickly; then the stream's full chunk size.
-            var chunk: Int64 = min(256 << 10, stream.chunkSize)
-            // The first bytes were already fetched when the stream was resolved: answer from memory.
-            if let head = await YouTubeMusic.shared.head(videoId: videoId, url: stream.url), head.total == length,
-               offset < Int64(head.data.count) {
-                try Task.checkCancellation()
-                let stop = min(end + 1, Int64(head.data.count))
-                dataRequest.respond(with: head.data.subdata(in: Int(offset)..<Int(stop)))
-                offset = stop
-                if let tag = head.entityTag { entityTag = tag }
-                chunk = stream.chunkSize
-            }
-            while offset <= end {
-                try Task.checkCancellation()
-                guard chunk > 0 else { throw YouTubeError.invalidResponse }
-                let upper = offset + min(chunk, end - offset + 1) - 1
-                let (bytes, response) = try await session.bytes(for: stream.request(range: offset...upper))
-                guard let http = response as? HTTPURLResponse else {
-                    bytes.task.cancel()
-                    throw YouTubeError.invalidResponse
-                }
-                let status = http.statusCode
-                if status == 403 || status == 410 || status == 404, !renewed, !serverOnly {
-                    // The URL expired or was revoked: mint a new one and continue from the same offset.
-                    bytes.task.cancel()
-                    renewed = true
-                    await YouTubeMusic.shared.invalidate(videoId: videoId)
-                    let replacement = try await YouTubeMusic.shared.stream(videoId: videoId)
-                    guard Self.sameRepresentation(stream, replacement) else {
-                        throw YouTubeError.representationChanged
-                    }
-                    stream = replacement
+            if let target = request.dataRequest {
+                let offset = target.currentOffset
+                let (end, overflow) = target.requestedOffset.addingReportingOverflow(Int64(target.requestedLength))
+                guard offset >= 0, offset >= target.requestedOffset, !overflow else {
+                    requests[key] = nil
+                    request.finishLoading(with: YouTubeError.invalidResponse)
                     continue
                 }
-                if let encoding = http.value(forHTTPHeaderField: "Content-Encoding"),
-                   encoding.lowercased() != "identity" {
-                    bytes.task.cancel()
-                    throw YouTubeError.invalidResponse
+                let limit = target.requestsAllDataToEndOfResource ? length : min(length, end)
+                var cursor = offset
+                while cursor < limit, let index = blocks.firstIndex(where: { $0.range.contains(cursor) }) {
+                    // A seek can reuse a block. Keep it recent so sequential read-ahead cannot evict it first.
+                    let block = blocks.remove(at: index)
+                    blocks.append(block)
+                    let stop = min(limit, block.range.upperBound + 1)
+                    let lo = Int(cursor - block.range.lowerBound)
+                    target.respond(with: block.data.subdata(in: lo ..< Int(stop - block.range.lowerBound)))
+                    cursor = stop
+                    delivered = true
                 }
-                if http.mimeType?.lowercased().hasPrefix("text/") == true {
-                    bytes.task.cancel()
-                    throw YouTubeError.invalidResponse
+                if cursor < limit {
+                    demand.append(cursor)
+                    continue
                 }
-                if status == 206 {
-                    let responseTag = http.value(forHTTPHeaderField: "ETag")
-                    if let entityTag, responseTag != entityTag {
-                        bytes.task.cancel()
-                        throw YouTubeError.representationChanged
-                    }
-                    if entityTag == nil { entityTag = responseTag }
-                    guard let range = Self.contentRange(http.value(forHTTPHeaderField: "Content-Range")),
-                          range.0 == offset, range.1 == upper, range.2 == length,
-                          http.expectedContentLength < 0 || http.expectedContentLength == upper - offset + 1 else {
-                        bytes.task.cancel()
-                        throw YouTubeError.invalidResponse
-                    }
-                    let expectedBytes = upper - offset + 1
-                    let maxRangeResponseBytes: Int64 = 16 << 20
-                    guard expectedBytes > 0, expectedBytes <= maxRangeResponseBytes else {
-                        bytes.task.cancel()
-                        throw YouTubeError.invalidResponse
-                    }
-                    // Hand bytes to AVPlayer as they arrive instead of after the whole range: it can start
-                    // decoding while the rest of the chunk is still on the wire.
-                    let flushBytes = 64 << 10
-                    var buffer = Data()
-                    buffer.reserveCapacity(flushBytes)
-                    var received: Int64 = 0
-                    for try await byte in bytes {
-                        guard received < expectedBytes else {
-                            bytes.task.cancel()
-                            throw YouTubeError.invalidResponse
-                        }
-                        buffer.append(byte)
-                        received += 1
-                        if buffer.count >= flushBytes {
-                            if Task.isCancelled { bytes.task.cancel(); throw CancellationError() }
-                            dataRequest.respond(with: buffer)
-                            offset += Int64(buffer.count)
-                            buffer.removeAll(keepingCapacity: true)
-                        }
-                    }
-                    guard received == expectedBytes else { throw YouTubeError.invalidResponse }
-                    try Task.checkCancellation()
-                    if !buffer.isEmpty {
-                        dataRequest.respond(with: buffer)
-                        offset += Int64(buffer.count)
-                    }
-                } else if status == 200 {
-                    // Supported AutoMix /yt/audio responses honor Range and return 206. Cancel
-                    // before reading the body: ignored Range must not buffer a whole song here.
-                    bytes.task.cancel()
-                    throw YouTubeError.unsupportedRangeResponse
-                } else {
-                    bytes.task.cancel()
-                    throw YouTubeError.http(status)
-                }
-                chunk = stream.chunkSize
+                if cursor > offset, cursor < length { demand.append(cursor) }
             }
+            requests[key] = nil
             request.finishLoading()
-        } catch is CancellationError {
-        } catch let error as URLError where error.code == .cancelled {
-        } catch {
-            Log.playback.warning("YouTube \(videoId) loading failed: \(error.localizedDescription)")
-            request.finishLoading(with: error)
+        }
+        for offset in demand {
+            schedule(at: offset, from: stream)
         }
     }
 
-    /// Strict single-range parser: bytes start-end/total. Wildcard and malformed totals are not
-    /// useful for joining a known YouTube representation, so reject them.
+    private func schedule(at offset: Int64, from stream: YTStream) {
+        var offset = offset
+        for _ in 0..<3 where offset < length {
+            if let block = blocks.first(where: { $0.range.contains(offset) }) {
+                offset = block.range.upperBound + 1
+                continue
+            }
+            if let range = reads.keys.first(where: { $0.contains(offset) }) {
+                offset = range.upperBound + 1
+                continue
+            }
+            let size: Int64 = delivered ? min(stream.chunkSize, 2 << 20) : min(stream.chunkSize, 512 << 10)
+            let end = offset + min(size, length - offset) - 1
+            read(offset...end, from: stream)
+            offset = end + 1
+        }
+    }
+
+    private func read(_ range: ClosedRange<Int64>, from stream: YTStream) {
+        guard reads[range] == nil, reads.count < 3 else { return }
+        let reserved = reads.keys.reduce(0) { $0 + Int($1.upperBound - $1.lowerBound + 1) }
+            + Int(range.upperBound - range.lowerBound + 1)
+        trimBlocks(reserving: reserved)
+        let videoId = self.videoId
+        let progressive = !delivered && progressiveRange == nil
+        if progressive { progressiveRange = range }
+        reads[range] = Task.detached(priority: .userInitiated) { [weak self] in
+            let result: Result<(YTStream, YouTubeRangeTransfer.Chunk), Error>
+            do {
+                let onData: (@Sendable (YTStream, Int64, YouTubeRangeTransfer.Chunk) -> Void)?
+                if progressive {
+                    onData = { [weak self] source, offset, chunk in
+                        self?.queue.async { [weak self] in
+                            self?.received(source, offset: offset, chunk: chunk)
+                        }
+                    }
+                } else {
+                    onData = nil
+                }
+                result = .success(try await Self.fetch(range, stream: stream, videoId: videoId, onData: onData))
+            } catch {
+                result = .failure(error)
+            }
+            self?.queue.async { [weak self] in self?.completed(range, result) }
+        }
+    }
+
+    private func received(_ source: YTStream, offset: Int64, chunk: YouTubeRangeTransfer.Chunk) {
+        guard !requests.isEmpty, accepts(source, chunk: chunk) else { return }
+        let range = offset...(offset + Int64(chunk.data.count) - 1)
+        if !blocks.contains(where: { $0.range.contains(offset) && $0.range.contains(range.upperBound) }) {
+            blocks.append(Block(range: range, data: chunk.data))
+            trimBlocks(reserving: reads.keys.reduce(0) { $0 + Int($1.upperBound - $1.lowerBound + 1) })
+        }
+        drain()
+    }
+
+    private func accepts(_ source: YTStream, chunk: YouTubeRangeTransfer.Chunk) -> Bool {
+        let changed = (length > 0 && chunk.total != length)
+            || (entityTag != nil && chunk.entityTag != entityTag)
+            || (delivered && stream.map { !Self.sameRepresentation($0, source) } == true)
+        guard !changed else {
+            failAll(YouTubeError.representationChanged)
+            return false
+        }
+        if stream == nil || (stream?.expires ?? .distantPast) <= source.expires { stream = source }
+        length = chunk.total
+        if entityTag == nil { entityTag = chunk.entityTag }
+        return true
+    }
+
+    private func trimBlocks(reserving bytes: Int) {
+        var total = blocks.reduce(bytes) { $0 + $1.data.count }
+        while total > (8 << 20), !blocks.isEmpty { total -= blocks.removeFirst().data.count }
+    }
+
+    private func completed(_ range: ClosedRange<Int64>, _ result: Result<(YTStream, YouTubeRangeTransfer.Chunk), Error>) {
+        reads[range] = nil
+        if progressiveRange == range { progressiveRange = nil }
+        switch result {
+        case .success(let (newStream, chunk)):
+            guard accepts(newStream, chunk: chunk) else { return }
+            blocks.removeAll { range.contains($0.range.lowerBound) && range.contains($0.range.upperBound) }
+            blocks.append(Block(range: range.lowerBound...(range.lowerBound + Int64(chunk.data.count) - 1), data: chunk.data))
+            trimBlocks(reserving: reads.keys.reduce(0) { $0 + Int($1.upperBound - $1.lowerBound + 1) })
+        case .failure(let error):
+            if !(error is CancellationError),
+               requests.values.contains(where: {
+                   $0.dataRequest.map { range.contains($0.currentOffset) } ?? (length == 0)
+               }) {
+                failAll(error)
+                return
+            }
+        }
+        drain()
+    }
+
+    private func failAll(_ error: Error) {
+        Log.playback.warning("YouTube \(self.videoId) loading failed: \(error.localizedDescription)")
+        let failed = Array(requests.values)
+        requests.removeAll()
+        for task in reads.values { task.cancel() }
+        for request in failed { request.finishLoading(with: error) }
+    }
+
+    private static func fetch(_ range: ClosedRange<Int64>, stream: YTStream, videoId: String,
+                              onData: (@Sendable (YTStream, Int64, YouTubeRangeTransfer.Chunk) -> Void)?) async throws
+        -> (YTStream, YouTubeRangeTransfer.Chunk) {
+        var current = stream
+        var retries = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                let source = current
+                let chunk: YouTubeRangeTransfer.Chunk
+                if let onData {
+                    chunk = try await YouTubeRangeTransfer.shared.fetch(source, range: range) { offset, chunk in
+                        onData(source, offset, chunk)
+                    }
+                } else {
+                    chunk = try await YouTubeRangeTransfer.shared.fetch(source, range: range)
+                }
+                return (source, chunk)
+            } catch let YouTubeError.http(status) where [403, 404, 410].contains(status) && current.client != "server" {
+                let replacement = try await YouTubeMusic.shared.renew(videoId: videoId, expired: current, status: status)
+                guard sameRepresentation(current, replacement) else { throw YouTubeError.representationChanged }
+                try await Task.sleep(nanoseconds: 250_000_000)
+                current = replacement
+            } catch let error as URLError where [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                                  .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code)
+                && retries < 3 {
+                try await Task.sleep(nanoseconds: UInt64(500_000_000) << retries)
+                retries += 1
+            }
+        }
+    }
+
+    private static func sameRepresentation(_ old: YTStream, _ new: YTStream) -> Bool {
+        if old.url == new.url { return true }
+        return old.itag != nil && old.itag == new.itag && old.contentLength == new.contentLength
+    }
+
     static func contentRange(_ value: String?) -> (Int64, Int64, Int64)? {
         guard let value, value.hasPrefix("bytes ") else { return nil }
         let parts = value.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
@@ -226,99 +298,4 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
         return (start, end, total)
     }
 
-    /// Keep a renewed URL on the same byte-addressable representation. Signed URL fields and
-    /// regional hosts may rotate, but the selected player client, length and format identity may not.
-    private static func sameRepresentation(_ old: YTStream, _ new: YTStream) -> Bool {
-        guard old.client == new.client, old.contentLength == new.contentLength else { return false }
-        if old.client == "server" && (old.url.host != new.url.host || old.url.path != new.url.path) {
-            return false
-        }
-        let oldItems = URLComponents(url: old.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let newItems = URLComponents(url: new.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        for key in ["itag", "mime", "clen"] {
-            let oldValue = oldItems.first { $0.name == key }?.value
-            let newValue = newItems.first { $0.name == key }?.value
-            if oldValue != newValue { return false }
-        }
-        return true
-    }
-
-    /// Size of a stream that did not report one (the AutoMix server fallback): "Content-Range: bytes 0-1/<size>".
-    private static func probeLength(_ stream: YTStream, session: URLSession) async throws -> Int64 {
-        let (bytes, response) = try await session.bytes(for: stream.request(range: 0...1))
-        defer { bytes.task.cancel() }
-        guard let http = response as? HTTPURLResponse else { throw YouTubeError.invalidResponse }
-        if http.statusCode == 200 { throw YouTubeError.unsupportedRangeResponse }
-        guard http.statusCode == 206 else { throw YouTubeError.http(http.statusCode) }
-        guard let range = contentRange(http.value(forHTTPHeaderField: "Content-Range")),
-              range.0 == 0, range.1 == min(1, range.2 - 1) else { throw YouTubeError.invalidResponse }
-        return range.2
-    }
-}
-
-/// Whole-file download of a YouTube song for the stream cache: parallel ranged chunks into a temp file.
-enum YouTubeAudioDownloader {
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 60
-        return URLSession(configuration: configuration)
-    }()
-
-    static func download(videoId: String, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("yt-\(videoId)-\(UUID().uuidString).m4a")
-        do {
-            try await fetch(videoId: videoId, to: tmp, progress: progress)
-            return tmp
-        } catch {
-            try? FileManager.default.removeItem(at: tmp)
-            throw error
-        }
-    }
-
-    private static func fetch(videoId: String, to tmp: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let stream = try await YouTubeMusic.shared.stream(videoId: videoId)
-        guard let length = stream.contentLength, length > 0 else {
-            // The server fallback serves a finished file in one response.
-            let (file, response) = try await session.download(for: stream.request(range: nil))
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw YouTubeError.http((response as? HTTPURLResponse)?.statusCode ?? 0) }
-            try FileManager.default.moveItem(at: file, to: tmp)
-            return
-        }
-        FileManager.default.createFile(atPath: tmp.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: tmp)
-        defer { try? handle.close() }
-        var ranges: [ClosedRange<Int64>] = []
-        var start: Int64 = 0
-        while start < length {
-            ranges.append(start...min(length - 1, start + stream.chunkSize - 1))
-            start += stream.chunkSize
-        }
-        var written: Int64 = 0
-        try await withThrowingTaskGroup(of: (Int64, Data).self) { group in
-            var pending = ranges[...]
-            func add() {
-                guard let range = pending.popFirst() else { return }
-                group.addTask {
-                    try Task.checkCancellation()
-                    let (data, response) = try await session.data(for: stream.request(range: range))
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    guard status == 206, data.count == Int(range.upperBound - range.lowerBound + 1) else {
-                        if status == 403 { await YouTubeMusic.shared.invalidate(videoId: videoId) }
-                        throw YouTubeError.http(status)
-                    }
-                    return (range.lowerBound, data)
-                }
-            }
-            for _ in 0..<4 { add() }
-            while let (offset, data) = try await group.next() {
-                try handle.seek(toOffset: UInt64(offset))
-                try handle.write(contentsOf: data)
-                written += Int64(data.count)
-                progress(Double(written) / Double(length))
-                add()
-            }
-        }
-    }
 }

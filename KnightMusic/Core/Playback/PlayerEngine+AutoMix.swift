@@ -685,13 +685,17 @@ extension PlayerEngine {
     // MARK: Local copy of the incoming song
 
     func isLocal(_ song: Song) -> Bool {
-        streamCache.contains(song.id) || downloads?.localFileURL(for: song.id) != nil
+        if downloads?.localFileURL(for: song.id) != nil { return true }
+        let offline = song.isYouTube ? services.isInternetOffline : services.isOffline || services.urls == nil
+        let quality = song.isYouTube ? StreamQuality.original : currentQuality()
+        return streamCache.contains(song.id, quality: offline ? nil : quality)
     }
 
     /// Starts (or moves to the front) the download of the incoming song, minutes before its transition.
     func ensureLocal(_ song: Song) {
-        guard !isLocal(song), !services.isOffline else { return }
-        let quality = currentQuality()
+        guard !isLocal(song), !services.isOffline,
+              tracked?.resolved.kind != .streaming || tracked?.entry.song.id != song.id else { return }
+        let quality = song.isYouTube ? StreamQuality.original : currentQuality()
         guard let url = streamURL(for: song, quality: quality) else { return }
         streamCache.prioritize(songId: song.id, url: url, quality: quality,
                                fileExtension: cacheExtension(for: song, quality: quality),

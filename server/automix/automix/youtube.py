@@ -134,10 +134,10 @@ class YouTube:
     def audio_path(self, video_id: str) -> str:
         """Downloads (once) and returns the m4a for `video_id`; concurrent requests share one download."""
         path = os.path.join(CACHE, f"{video_id}.m4a")
-        if os.path.exists(path):
-            os.utime(path)
-            return path
         with self.lock:
+            if os.path.exists(path):
+                os.utime(path)
+                return path
             event = self.fetching.get(video_id)
             owner = event is None
             if owner:
@@ -148,13 +148,17 @@ class YouTube:
                 return path
             raise RuntimeError("download failed")
         try:
+            # The final MP4 layout can change during remuxing. Publish it atomically before serving ranges.
+            template = os.path.join(CACHE, f"{video_id}.part.%(ext)s")
             tmp = os.path.join(CACHE, f"{video_id}.part.m4a")
-            result = self._run(["-f", "140/139/bestaudio[ext=m4a]", "--no-playlist", "-o", tmp,
+            result = self._run(["-f", "140/139/bestaudio[ext=m4a]/bestaudio[ext=webm][acodec=opus]",
+                                "--no-playlist", "--extract-audio", "--audio-format", "m4a", "-o", template,
                                 f"https://music.youtube.com/watch?v={video_id}"], timeout=300)
-            if result.returncode != 0 or not os.path.exists(tmp):
+            if result.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
                 raise RuntimeError(result.stderr.strip()[-300:] or "yt-dlp failed")
-            os.replace(tmp, path)
-            self._trim_cache()
+            with self.lock:
+                os.replace(tmp, path)
+                self._trim_cache()
             return path
         finally:
             with self.lock:

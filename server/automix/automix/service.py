@@ -293,45 +293,52 @@ def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
 
         def _send_file(self, file_path: str, kind: str, extra: dict[str, str] | None = None):
             try:
-                size = os.path.getsize(file_path)
+                f = open(file_path, "rb")
             except OSError:
                 return self._send(404, {"error": "not found"})
-            start, end = 0, size - 1
-            ranged = self.headers.get("Range", "")
-            span = None
-            if ranged.startswith("bytes=") and "," not in ranged:
-                first, dash, last = ranged[6:].strip().partition("-")
-                if dash and (first.isascii() and first.isdigit() or not first) and (last.isascii() and last.isdigit() or not last) and (first or last):
-                    span = (first, last)
-            ranged = span is not None
-            if span:
-                first, last = span
-                if first:
-                    start = int(first)
-                    end = min(int(last), size - 1) if last else size - 1
-                else:
-                    start = max(0, size - int(last))
-                if start > end or start >= size:
-                    self.send_response(416)
-                    self.send_header("Content-Range", f"bytes */{size}")
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-            self.send_response(206 if ranged else 200)
-            self.send_header("Content-Type", kind)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(end - start + 1))
-            if ranged:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            for key, value in (extra or {}).items():
-                self.send_header(key, value)
-            self.end_headers()
-            with open(file_path, "rb") as f:
+            with f:
+                size = os.fstat(f.fileno()).st_size
+                start, end = 0, size - 1
+                value = self.headers.get("Range", "")
+                ranged = False
+                if value.startswith("bytes=") and "," not in value:
+                    first, dash, last = value[6:].strip().partition("-")
+                    valid_first = not first or (first.isascii() and first.isdigit())
+                    valid_last = not last or (last.isascii() and last.isdigit())
+                    ranged = bool(dash and (first or last) and valid_first and valid_last)
+                    if ranged:
+                        try:
+                            if first:
+                                start = int(first)
+                                end = min(int(last), size - 1) if last else size - 1
+                            else:
+                                start = max(0, size - int(last))
+                        except ValueError:
+                            start = size
+                        if start > end or start >= size:
+                            self.send_response(416)
+                            self.send_header("Accept-Ranges", "bytes")
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                self.send_response(206 if ranged else 200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(end - start + 1))
+                if ranged:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                for key, value in (extra or {}).items():
+                    self.send_header(key, value)
+                self.end_headers()
                 f.seek(start)
                 left = end - start + 1
-                while left > 0 and (chunk := f.read(min(1 << 20, left))):
-                    self.wfile.write(chunk)
-                    left -= len(chunk)
+                try:
+                    while left > 0 and (chunk := f.read(min(1 << 20, left))):
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
 
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)

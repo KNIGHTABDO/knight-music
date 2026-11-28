@@ -9,7 +9,7 @@ enum RepeatMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// One slot of the play order. Stable identity so duplicates of the same song behave in lists.
-struct QueueEntry: Identifiable, Hashable {
+struct QueueEntry: Identifiable, Hashable, Sendable {
     let id: UUID
     let song: Song
     init(song: Song) {
@@ -50,7 +50,14 @@ final class PreparedItem {
     /// start was nudged, and whether upcoming YouTube songs were already resolved ahead.
     var startRequestedAt: TimeInterval?
     var kicks = 0
+    var lastKickUptime: TimeInterval = -.infinity
     var startedOnce = false
+    var startupDeferred = false
+    var startupWorkDone = false
+    var readyWork: Task<Void, Never>?
+    var youtubeLoader: YouTubeResourceLoader?
+
+    deinit { readyWork?.cancel() }
     /// True until the song first plays and again after each seek: a short buffer is enough to start.
     var quickStart = true
 
@@ -195,6 +202,9 @@ final class PlayerEngine {
     @ObservationIgnored var lastUserPauseRevision = 0
     @ObservationIgnored var playbackLoadRevision = 0
     @ObservationIgnored var stationRefillTask: Task<Void, Never>?
+    @ObservationIgnored var queueRestoreTask: Task<Void, Never>?
+    @ObservationIgnored var youTubePrefetchTask: Task<Void, Never>?
+    @ObservationIgnored var prefetchedYouTubeID: String?
     @ObservationIgnored var stationDatabase: DatabaseWriter?
 
     var settings: PlaybackSettings { services.settings }
@@ -224,6 +234,12 @@ final class PlayerEngine {
                 self.refreshGaplessNextIfCached()
             }
         }
+        streamCache.onFailure = { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.lastError != message else { return }
+                self.report(message)
+            }
+        }
         notificationTokens.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appDidEnterBackground() }
@@ -236,13 +252,32 @@ final class PlayerEngine {
         audioSession.updateRoutePreference()
         self.downloads = downloads
         nowPlaying.artwork = services.artwork
-        streamCache.configure(database: database)
+        let cacheGeneration = streamCache.configure(database: database)
         stationDatabase = database
         scrobbler.configure(services: services, database: database)
         applyVolume()
         applyAudioEffects()
-        restoreSavedQueue()
-        Task { await checkServerQueue() }
+        let revision = playbackLoadRevision
+        let queueRevision = queueEditRevision
+        let store = queueStore
+        let cache = streamCache
+        queueRestoreTask?.cancel()
+        queueRestoreTask = Task { [weak self, weak downloads] in
+            async let cacheReady: Void = cache.restoreIndex(database: database, generation: cacheGeneration)
+            let snapshot = await Task.detached(priority: .utility) { store.loadSnapshot() }.value
+            await downloads?.waitForLocalIndex()
+            await cacheReady
+            guard !Task.isCancelled, let self else { return }
+            if self.playbackLoadRevision == revision, self.queueEditRevision == queueRevision {
+                self.restoreSavedQueue(snapshot)
+            } else {
+                self.watchdog.connectivityChanged()
+                self.prepareNext()
+                self.syncCache()
+            }
+            self.queueRestoreTask = nil
+            Task { [weak self] in await self?.checkServerQueue() }
+        }
     }
 
     /// Call when `services.artwork` / `services.urls` / `services.server` were replaced.
@@ -250,7 +285,38 @@ final class PlayerEngine {
         remote?.refresh()
         nowPlaying.artwork = services.artwork
         if !services.isOffline { scrobbler.flushPending() }
-        checkNextPreparedAddress()
+        if !isAwaitingAddress, !services.isOffline, let tracked, tracked.resolved.kind == .streaming,
+           !tracked.entry.song.isYouTube, sourceUsesOldAddress(tracked) {
+            let position = seekTarget ?? elapsedNow()
+            load(index: currentIndex, autoplay: userWantsPlaying, startAt: position, silent: true)
+        } else {
+            checkNextPreparedAddress()
+        }
+    }
+
+    func endAccountPlayback() {
+        queueRestoreTask?.cancel()
+        queueRestoreTask = nil
+        serverSaveTask?.cancel()
+        queueSaveTask?.cancel()
+        audioSession.cancelActivation()
+        isAwaitingAddress = false
+        userWantsPlaying = false
+        endStation()
+        dismissServerQueue()
+        stashedLibraryQueue = nil
+        stationDatabase = nil
+        failedEntryIds.removeAll()
+        consecutiveFailures = 0
+        lastPlaybackStartedAt = nil
+        localSavedAt = nil
+        shuffleEnabled = false
+        repeatMode = .off
+        lastSavedQueueSignature = nil
+        playerNotice = nil
+        clearPlayback()
+        streamCache.clear()
+        lastError = nil
     }
 
     /// Call when settings changed (ReplayGain, gapless, quality...).
@@ -290,16 +356,16 @@ final class PlayerEngine {
     func networkDidChange() {
         remote?.refresh()
         watchdog.connectivityChanged()
-        if let next = nextPrepared, services.isOffline, next.resolved.kind == .streaming {
+        if let next = nextPrepared,
+           (next.entry.song.isYouTube ? services.isInternetOffline : services.isOffline),
+           next.resolved.kind == .streaming {
             prepareNext()
         } else if nextPrepared == nil, tracked != nil {
             prepareNext()
         }
         checkNextPreparedAddress()
-        if !services.isOffline {
-            scrobbler.flushPending()
-            syncCache()
-        }
+        if !services.isOffline { scrobbler.flushPending() }
+        syncCache()
     }
 
     // MARK: Transport
@@ -374,6 +440,7 @@ final class PlayerEngine {
     func suspendPlayback() {
         playbackLoadRevision += 1
         isAwaitingAddress = false
+        releaseStartupWork()
         audioSession.cancelActivation()
         watchdog.cancelWork()
         remote?.cancelSeeking()
@@ -400,7 +467,7 @@ final class PlayerEngine {
             }
             return
         }
-        if let tracked, let currentSong, !currentSong.isYouTube, !isLocal(currentSong), services.isResolvingAddress?() == true {
+        if let tracked, tracked.resolved.kind == .streaming, !tracked.entry.song.isYouTube, services.isResolvingAddress?() == true {
             let loadRevision = playbackLoadRevision
             let activation = AppModel.shared?.accountActivation
             isAwaitingAddress = true
@@ -414,13 +481,12 @@ final class PlayerEngine {
                 self.isBuffering = false
                 guard self.tracked === tracked, self.playbackLoadRevision == loadRevision,
                       AppModel.shared?.accountActivation == activation, self.playbackAllowed else { return }
-                if tracked.resolved.kind == .streaming,
-                   let curBase = self.services.currentBaseURL?(),
-                   !tracked.resolved.url.absoluteString.hasPrefix(curBase.absoluteString) {
+                if self.sourceUsesOldAddress(tracked) {
                     PlaybackLog.logger.info("Cold launch: reloading current song with newly resolved address")
-                    self.load(index: self.currentIndex, autoplay: true, startAt: self.currentTime)
+                    self.load(index: self.currentIndex, autoplay: true, startAt: self.currentTime, waitForAddress: false)
                     return
                 }
+                if !tracked.startupWorkDone { self.holdBackgroundCaching(for: tracked) }
                 if !self.resumeAutoMixDecks() { self.player.play() }
                 self.isPlaying = true
                 let rate = self.isBuffering ? 0.0 : 1.0
@@ -428,6 +494,7 @@ final class PlayerEngine {
             }
             return
         }
+        if let tracked, !tracked.startupWorkDone { holdBackgroundCaching(for: tracked) }
         if !resumeAutoMixDecks() { player.play() }
         isPlaying = true
         let rate = isBuffering ? 0.0 : 1.0
@@ -494,6 +561,7 @@ final class PlayerEngine {
         currentTime = target
         tracked.quickStart = true
         tracked.kicks = 0
+        tracked.lastKickUptime = -.infinity
         player.seek(to: CMTime(seconds: tracked.itemTime(target), preferredTimescale: 600_000),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
