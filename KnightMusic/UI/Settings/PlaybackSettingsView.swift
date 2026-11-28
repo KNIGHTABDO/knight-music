@@ -74,6 +74,8 @@ struct PlaybackSettingsView: View {
             AudioEffectsSection()
 
             Section("Playback Options") {
+                Toggle("Keep playing when headphones disconnect", isOn: $settings.keepPlayingOnHeadphoneDisconnect)
+                    .tint(Theme.accent)
                 Toggle("Gapless Playback", isOn: $settings.gaplessEnabled)
                     .tint(Theme.accent)
 

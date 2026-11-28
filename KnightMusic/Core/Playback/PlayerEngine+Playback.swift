@@ -59,6 +59,23 @@ extension PlayerEngine {
                               description: AudioDescription.make(kind: .streaming, song: song, quality: q))
     }
 
+    func recoverySource(for song: Song, fallback: Bool) -> ResolvedSource? {
+        guard var resolved = resolve(song) else { return nil }
+        guard fallback, resolved.kind == .streaming else { return resolved }
+        if let videoID = song.youTubeVideoId {
+            guard let url = YouTubeResourceLoader.url(videoId: videoID, serverOnly: true) else { return nil }
+            resolved.url = url
+        } else {
+            let targetRate = resolved.quality?.format == "mp3" ? 128 : 192
+            let quality = StreamQuality(maxBitRate: min(resolved.quality?.maxBitRate ?? targetRate, targetRate),
+                                        format: "mp3")
+            guard let url = streamURL(for: song, quality: quality) else { return nil }
+            resolved = ResolvedSource(url: url, kind: .streaming, quality: quality,
+                                      description: AudioDescription.make(kind: .streaming, song: song, quality: quality))
+        }
+        return resolved
+    }
+
     // MARK: Order navigation
 
     func nextExplicitIndex() -> Int? {
@@ -90,6 +107,7 @@ extension PlayerEngine {
     func load(index: Int, autoplay: Bool, startAt: TimeInterval = 0,
               scanBackward: Bool = false, silent: Bool = false) -> Bool {
         playbackLoadRevision += 1
+        watchdog.itemChanged()
         isAwaitingAddress = false
         guard !order.isEmpty else {
             clearPlayback()
@@ -114,35 +132,33 @@ extension PlayerEngine {
             activate(entry: entry, resolved: resolved, autoplay: autoplay, startAt: i == index ? startAt : 0)
             return true
         }
-        userWantsPlaying = false
         stopPlayer()
-        if !silent, services.isOffline, !services.isInternetOffline, let recheck = services.reresolveAddress {
-            // Online but the server is flagged unreachable (possibly stale): check right now instead of refusing the tap.
-            let queueIds = order.map(\.id)
-            let loadRevision = playbackLoadRevision
-            let activation = AppModel.shared?.accountActivation
-            Task { @MainActor [weak self] in
-                let reachable = await recheck() != nil
-                guard let self, self.playbackLoadRevision == loadRevision,
-                      AppModel.shared?.accountActivation == activation, self.order.map(\.id) == queueIds else { return }
-                if reachable {
-                    self.userWantsPlaying = autoplay
-                    if self.load(index: index, autoplay: autoplay, startAt: startAt, scanBackward: scanBackward, silent: true) { return }
-                    self.userWantsPlaying = false
-                }
-                self.report(reachable ? "Couldn't find a playable source for the queue."
-                                      : "Can't reach your server and none of these songs are downloaded.")
-            }
-            return false
-        }
+        scrobbler.end()
+        currentIndex = start
+        currentTime = startAt
+        let song = order[start].song
+        currentSong = song
+        source = .streaming
+        formatDescription = ""
+        duration = song.durationSeconds
+        bufferedFraction = 0
+        nowPlaying.setSong(song, isLive: false, duration: duration, elapsed: startAt, rate: 0,
+                           queueIndex: start, queueCount: order.count)
+        remote?.refresh()
+        if autoplay { waitForPlayableSource(immediate: !silent) }
         if !silent {
-            report(services.isOffline ? "None of the songs in the queue are available offline."
-                                      : "Couldn't find a playable source for the queue.")
+            if autoplay {
+                report(services.isOffline ? "Waiting for a connection to play this queue."
+                                          : "Couldn’t find a playable source. Will try again.")
+            } else {
+                report("Couldn’t find a playable source for this queue.")
+            }
         }
         return false
     }
 
     func activate(entry: QueueEntry, resolved: ResolvedSource, autoplay: Bool, startAt: TimeInterval) {
+        settleRetempo()
         settleAutoMix(keepIncoming: false)
         scrobbler.end()
         seekGeneration += 1
@@ -151,8 +167,6 @@ extension PlayerEngine {
         tracked?.observations.removeAll()
         nextPrepared?.observations.removeAll()
         nextPrepared = nil
-        trackedNetworkChangeCount = services.networkChangeCount?() ?? 0
-        trackedBaseURL = services.currentBaseURL?()
         let prepared = makePrepared(entry: entry, resolved: resolved)
         tracked = prepared
         var startAt = startAt
@@ -164,10 +178,11 @@ extension PlayerEngine {
         player.pause()
         player.removeAllItems()
         player.insert(prepared.item, after: nil)
-        publishCurrent(prepared, startAt: startAt, playing: autoplay)
+        let shouldPlay = autoplay && playbackAllowed
+        publishCurrent(prepared, startAt: startAt, playing: shouldPlay)
         if startAt > 0 { seek(to: startAt) }
         applyVolume()
-        if autoplay {
+        if shouldPlay {
             prepared.startRequestedAt = ProcessInfo.processInfo.systemUptime
             holdBackgroundCaching(for: prepared)
             player.play()
@@ -182,6 +197,10 @@ extension PlayerEngine {
     }
 
     func publishCurrent(_ p: PreparedItem, startAt: TimeInterval, playing: Bool) {
+        playbackLoadRevision += 1
+        watchdog.itemChanged()
+        if playing { lastPlaybackStartedAt = ProcessInfo.processInfo.systemUptime }
+        watchdog.didActivate(p.entry.id)
         let song = p.entry.song
         if let outgoing = currentSong, outgoing.id != song.id {
             longTrackPositions.record(outgoing, at: currentTime)
@@ -204,6 +223,9 @@ extension PlayerEngine {
 
     func stopPlayer() {
         playbackLoadRevision += 1
+        watchdog.itemChanged()
+        seekGeneration += 1
+        seekTarget = nil
         settleRetempo()
         settleAutoMix(keepIncoming: false)
         tracked?.observations.removeAll()
@@ -239,6 +261,7 @@ extension PlayerEngine {
     func finishQueue() {
         scrobbler.end()
         userWantsPlaying = false
+        audioSession.cancelActivation()
         failedEntryIds = []
         remote?.cancelSeeking()
         load(index: 0, autoplay: false, silent: true)
@@ -261,6 +284,7 @@ extension PlayerEngine {
     func makePrepared(entry: QueueEntry, resolved: ResolvedSource, asset: AVAsset? = nil, tap: Bool = true) -> PreparedItem {
         let item = AVPlayerItem(asset: asset ?? makeAsset(for: resolved))
         let prepared = PreparedItem(item: item, entry: entry, resolved: resolved)
+        prepared.networkChangeCount = services.networkChangeCount?()
         if settings.speedChanged { item.audioTimePitchAlgorithm = .spectral }
         if tap, settings.mixesTransitions || settings.eqEnabled || settings.metersLevel { attachTap(prepared) }
         prepared.observations = [
@@ -317,7 +341,8 @@ extension PlayerEngine {
         nextPrepared?.observations.removeAll()
         nextPrepared = nil
         guard settings.gapless, !endOfSongArmed, !tracked.isRadio,
-              let index = naturalNextIndex(), let resolved = resolve(order[index].song) else { return }
+              let index = naturalNextIndex(), watchdog.canPrepare(order[index].id),
+              let resolved = resolve(order[index].song) else { return }
         let prepared = makePrepared(entry: order[index], resolved: resolved)
         player.insert(prepared.item, after: tracked.item)
         nextPrepared = prepared
@@ -338,7 +363,7 @@ extension PlayerEngine {
         nextPrepared = nil
         seekGeneration += 1
         seekTarget = nil
-        publishCurrent(next, startAt: 0, playing: true)
+        publishCurrent(next, startAt: 0, playing: playbackAllowed)
         applyVolume()
         if player.currentItem === next.item, next.item.status == .readyToPlay, player.timeControlStatus == .playing {
             startupFinished(next)               // gapless handoff: already audible
@@ -352,7 +377,11 @@ extension PlayerEngine {
     }
 
     func advanceAfterEnd() {
-        guard tracked != nil else { return }
+        guard let tracked, !watchdog.hasFailure, tracked.item.status != .failed else { return }
+        if tracked.isRadio {
+            handleFailure(tracked)
+            return
+        }
         // The outgoing song ended before its planned handoff: the incoming deck is already playing, keep it.
         if let session = mixSession, session.phase == .scheduled || session.phase == .mixing, session.incoming != nil {
             settleAutoMix(keepIncoming: true)
@@ -363,6 +392,7 @@ extension PlayerEngine {
             endOfSongArmed = false
             sleepTimer.endOfSongReached()
             userWantsPlaying = false
+            audioSession.cancelActivation()
             // Repeat One keeps the repeated song selected instead of silently moving on.
             if let i = repeatMode == .one ? currentIndex : nextExplicitIndex() {
                 load(index: i, autoplay: false)
@@ -372,7 +402,10 @@ extension PlayerEngine {
             return
         }
         if let i = naturalNextIndex() {
-            load(index: i, autoplay: true)
+            load(index: i, autoplay: userWantsPlaying)
+        } else if userWantsPlaying, currentIndex + 1 < order.count || repeatMode != .off {
+            let next = currentIndex + 1 < order.count ? currentIndex + 1 : 0
+            load(index: next, autoplay: true)
         } else {
             finishQueue()
         }
@@ -463,66 +496,79 @@ extension PlayerEngine {
         notificationTokens.append(nc.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
             let item = note.object as? AVPlayerItem
             MainActor.assumeIsolated {
-                guard let self, let item, let t = self.tracked, t.item === item, self.nextPrepared == nil else { return }
+                guard let self, let item, self.tracked?.item === item else { return }
+                if let next = self.nextPrepared, next.item.status != .failed,
+                   self.player.items().contains(where: { $0 === next.item }) { return }
                 self.advanceAfterEnd()
             }
         })
         notificationTokens.append(nc.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
             let item = note.object as? AVPlayerItem
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             MainActor.assumeIsolated {
-                guard let self, let item, let t = self.tracked, t.item === item else { return }
-                self.handleFailure(t)
+                guard let self, let item,
+                      let prepared = [self.tracked, self.nextPrepared].compactMap({ $0 }).first(where: { $0.item === item }) else { return }
+                self.handleFailure(prepared, error: error)
+            }
+        })
+        notificationTokens.append(nc.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated {
+                guard let self, let item, self.tracked?.item === item else { return }
+                self.watchdog.noteStall()
             }
         })
     }
 
     func wireAudioSession() {
-        audioSession.onInterruptionBegan = { [weak self] in
+        audioSession.keepsPlayingOnRouteDisconnect = { [weak self] in
+            self?.settings.keepPlayingOnHeadphoneDisconnect ?? false
+        }
+        audioSession.onActivationFailed = { [weak self] message in self?.report(message) }
+        audioSession.onActivationRetried = { [weak self] in
+            guard let self, self.playbackAllowed, self.tracked != nil, !self.watchdog.hasFailure,
+                  self.player.timeControlStatus == .paused else { return }
+            if !self.resumeAutoMixDecks() { self.player.play() }
+        }
+        audioSession.onInterruptionBegan = { [weak self] routeDisconnected in
             guard let self else { return }
-            PlaybackLog.logger.info("Audio interruption began: keeping userWantsPlaying, settling AutoMix, pausing decks")
-            self.isInterrupted = true
-            self.remote?.cancelSeeking()
+            PlaybackLog.logger.info("Audio interruption began")
+            self.isInterrupted = !routeDisconnected
             self.settleAutoMix(keepIncoming: true)
-            self.player.pause()
-            self.pauseAutoMixDecks()
-            self.isPlaying = false
-            self.isBuffering = false
+            self.suspendPlayback()
             self.nowPlaying.updatePlayback(elapsed: self.elapsedNow(), rate: 0, state: .interrupted)
         }
-        audioSession.onInterruptionEnded = { [weak self] shouldResume in
+        audioSession.onInterruptionEnded = { [weak self] shouldResume, routeDisconnected in
             guard let self else { return }
-            PlaybackLog.logger.info("Audio interruption ended (shouldResume=\(shouldResume), userWantsPlaying=\(self.userWantsPlaying))")
             self.isInterrupted = false
-            if shouldResume, self.userWantsPlaying {
-                self.audioSession.activate()
+            self.interruptionPreventsResume = !shouldResume && !routeDisconnected && self.userWantsPlaying
+            PlaybackLog.logger.info("Audio interruption ended (automatic resume=\(!self.interruptionPreventsResume))")
+            if self.playbackAllowed {
                 self.resume()
             } else {
-                self.userWantsPlaying = false
-                self.isPlaying = false
                 self.nowPlaying.updatePlayback(elapsed: self.elapsedNow(), rate: 0, state: .paused)
             }
         }
-        audioSession.onRouteLost = { [weak self] in
-            PlaybackLog.logger.info("Audio route lost (disconnect): pausing playback")
-            self?.pause()
+        audioSession.onRouteLost = { [weak self] headphones in
+            guard let self else { return }
+            if !headphones || self.settings.keepPlayingOnHeadphoneDisconnect {
+                if self.playbackAllowed { self.resume() }
+            } else {
+                PlaybackLog.logger.info("Audio route lost (disconnect): pausing playback")
+                self.pause()
+            }
         }
         audioSession.onNewDeviceAvailable = { [weak self] in
-            guard let self else { return }
-            PlaybackLog.logger.info("Audio route new device available (CarPlay connect): keeping playback state")
-            if self.userWantsPlaying, !self.isPlaying, !self.isInterrupted {
-                self.audioSession.activate()
-                if !self.resumeAutoMixDecks() { self.player.play() }
-                self.isPlaying = true
-                let rate = self.isBuffering ? 0.0 : 1.0
-                self.nowPlaying.updatePlayback(elapsed: self.elapsedNow(), rate: rate, state: .playing)
-            }
+            guard let self, self.playbackAllowed, !self.isPlaying else { return }
+            self.resume()
         }
         audioSession.onMediaServicesReset = { [weak self] in self?.recoverFromMediaServicesReset() }
     }
 
     func recoverFromMediaServicesReset() {
         let wasPlaying = userWantsPlaying
-        let position = elapsedNow()
+        audioSession.cancelActivation()
+        let position = seekTarget ?? elapsedNow()
         let index = currentIndex
         settleAutoMix(keepIncoming: false)
         uninstallPlayerObservers()
@@ -530,9 +576,14 @@ extension PlayerEngine {
         player = AVQueuePlayer()
         spareDeck = AVQueuePlayer()
         installPlayerObservers()
-        audioSession.activate()
+        audioSession.updateRoutePreference()
+        if playbackAllowed { audioSession.activate() }
         guard !order.isEmpty else { return }
-        load(index: index, autoplay: wasPlaying, startAt: position)
+        if currentRadio != nil {
+            retryWaitingPlayback(autoplay: wasPlaying)
+        } else {
+            load(index: index, autoplay: wasPlaying, startAt: position)
+        }
     }
 
     func timeTick(_ time: CMTime) {
@@ -540,27 +591,10 @@ extension PlayerEngine {
         let now = ProcessInfo.processInfo.systemUptime
         let delta = min(max(now - lastTickUptime, 0), 1)
         lastTickUptime = now
-        guard !isScrubbing, seekTarget == nil else { return }
-        let t = tracked?.songTime(time.seconds) ?? time.seconds
+        guard let tracked, player.currentItem === tracked.item, !isScrubbing, seekTarget == nil else { return }
+        let t = tracked.songTime(time.seconds)
         guard t.isFinite, t >= 0 else { return }
         currentTime = t
-
-        // Check for stream stall (> 6s buffering while userWantsPlaying) with network/address change
-        if isBuffering, userWantsPlaying, let tracked, tracked.resolved.kind == .streaming,
-           let startedAt = bufferingStartedAt, now - startedAt > 6.0, !isRetryingHandoff {
-            let pathChanged = (services.networkChangeCount?() ?? 0) != trackedNetworkChangeCount
-            let addressChanged = services.currentBaseURL?() != trackedBaseURL
-            if pathChanged || addressChanged {
-                PlaybackLog.logger.warning("Stream stalled (> 6s buffering) with network/address change: triggering handoff retry")
-                isRetryingHandoff = true
-                Task { @MainActor [weak self, weak tracked] in
-                    if let tracked {
-                        await self?.retryCurrentStreamAfterHandoff(for: tracked, reason: "buffering stalled > 6s with network/address change")
-                    }
-                    self?.isRetryingHandoff = false
-                }
-            }
-        }
 
         guard isPlaying, !isBuffering else { return }
         if !scrobbleBegun, let song = currentSong, currentRadio == nil {
@@ -573,21 +607,15 @@ extension PlayerEngine {
 
     func timeControlChanged() {
         let status = player.timeControlStatus
-        let playing = status != .paused
+        let playing = playbackAllowed && status != .paused
         if isPlaying != playing { isPlaying = playing }
-        let buffering = status == .waitingToPlayAtSpecifiedRate && player.reasonForWaitingToPlay != .noItemToPlay
-        if isBuffering != buffering {
-            isBuffering = buffering
-            if buffering {
-                bufferingStartedAt = ProcessInfo.processInfo.systemUptime
-            } else {
-                bufferingStartedAt = nil
-            }
-        }
+        let buffering = playbackAllowed && (watchdog.hasFailure || (tracked == nil && watchdog.isRecovering)
+            || isAwaitingAddress || (status == .waitingToPlayAtSpecifiedRate && player.reasonForWaitingToPlay != .noItemToPlay))
+        if isBuffering != buffering { isBuffering = buffering }
         // While buffering publish rate 0 so the car's progress bar does not run ahead
-        let effectiveRate = (status == .playing && !buffering) ? 1.0 : 0.0
+        let effectiveRate = playing && !buffering && status == .playing ? 1.0 : 0.0
         nowPlaying.updatePlayback(elapsed: elapsedNow(), rate: effectiveRate)
-        if status == .playing, let tracked, player.currentItem === tracked.item { startupFinished(tracked) }
+        if playing, status == .playing, let tracked, player.currentItem === tracked.item { startupFinished(tracked) }
         if buffering, let tracked { kickStartIfBuffered(tracked) }
     }
 
@@ -598,14 +626,13 @@ extension PlayerEngine {
             promoteNext()
             return
         }
-        if live == nil, tracked != nil { advanceAfterEnd() }
+        if live == nil, let tracked, tracked.item.status == .failed { handleFailure(tracked) }
     }
 
     func itemStatusChanged(_ p: PreparedItem) {
         switch p.item.status {
         case .readyToPlay:
             if p === tracked {
-                consecutiveFailures = 0
                 itemMetricsChanged(p)
             }
         case .failed:
@@ -648,103 +675,76 @@ extension PlayerEngine {
         }
     }
 
-    @discardableResult
-    func retryCurrentStreamAfterHandoff(for tracked: PreparedItem, reason: String) async -> Bool {
-        guard tracked === self.tracked, tracked.resolved.kind == .streaming, !tracked.entry.song.isYouTube else { return false }
-        let activation = AppModel.shared?.accountActivation
-        let entry = tracked.entry
-        let now = ProcessInfo.processInfo.systemUptime
-        var timestamps = streamRetryHistory[entry.id] ?? []
-        timestamps = timestamps.filter { now - $0 < 60 }
-        if timestamps.count >= 2 {
-            PlaybackLog.logger.warning("Handoff retry limit exceeded for entry \(entry.song.title) (at most 2 per 60s); falling back to failure")
-            return false
-        }
-        timestamps.append(now)
-        streamRetryHistory[entry.id] = timestamps
-
-        PlaybackLog.logger.info("Handoff retry \(timestamps.count)/2 for \(entry.song.title) at \(self.elapsedNow())s: \(reason)")
-        // Re-resolve address using existing API
-        PlaybackLog.logger.info("Re-resolving address...")
-        _ = await services.reresolveAddress?()
-        guard tracked === self.tracked, AppModel.shared?.accountActivation == activation, !Task.isCancelled else { return false }
-        guard let newBase = services.currentBaseURL?() else {
-            PlaybackLog.logger.error("Address re-resolution failed (no reachable address)")
-            return false
-        }
-        PlaybackLog.logger.info("Address resolved to \(newBase.absoluteString)")
-
-        // Check if playable with new client
-        guard let resolved = resolve(entry.song), resolved.kind == .streaming else {
-            PlaybackLog.logger.error("Failed to resolve stream URL from new client")
-            return false
-        }
-
-        let position = seekTarget ?? elapsedNow()
-        PlaybackLog.logger.info("Reloading entry \(entry.song.title) at position \(position)s")
-        trackedNetworkChangeCount = services.networkChangeCount?() ?? 0
-        trackedBaseURL = newBase
-        activate(entry: entry, resolved: resolved, autoplay: userWantsPlaying, startAt: position)
-        checkNextPreparedAddress()
-        return true
-    }
-
-    func handleFailure(_ p: PreparedItem) {
-        let message = p.item.error?.localizedDescription ?? "Unknown playback error"
-        PlaybackLog.logger.error("Item failed (\(p.entry.song.id)): \(message)")
-        if p === nextPrepared {
-            if p.resolved.kind == .cached {
-                streamCache.remove(songId: p.entry.song.id)
-            } else {
+    func handleFailure(_ p: PreparedItem, error: Error? = nil) {
+        let error = error ?? p.item.error
+        let message = error?.localizedDescription ?? "Audio ended unexpectedly."
+        var kind = PlaybackWatchdog.classify(error, httpStatus: p.item.errorLog()?.events.last?.errorStatusCode)
+        if p.resolved.kind == .cached, kind == .decode { kind = .other }
+        PlaybackLog.logger.error("Item failed (\(p.entry.song.id), \(kind.rawValue)): \(message)")
+        if p === nextPrepared, player.currentItem !== p.item {
+            if p.resolved.kind == .cached { streamCache.remove(songId: p.entry.song.id) }
+            if kind == .decode {
                 failedEntryIds.insert(p.entry.id)
+            } else {
+                watchdog.deferPreparation(p.entry.id)
             }
             prepareNext()
             return
         }
+        if p === nextPrepared { promoteNext() }
         guard p === tracked else { return }
-        if let videoId = p.entry.song.youTubeVideoId {
-            Task { await YouTubeMusic.shared.invalidate(videoId: videoId) }
+        if playbackAllowed, retempoJob != nil || mixTail != nil || mixSession.map({ $0.phase != .planned }) == true {
+            // A real failure ends a transition using the same handoff as an early outgoing end.
+            settleAutoMix(keepIncoming: true)
+            guard p === tracked else { return }
         }
-        if p.resolved.kind == .cached, !retriedFromStream.contains(p.entry.id) {
-            retriedFromStream.insert(p.entry.id)
-            streamCache.remove(songId: p.entry.song.id)
-            load(index: currentIndex, autoplay: userWantsPlaying, startAt: currentTime)
-            return
+        let position = p.isRadio ? 0 : (seekTarget ?? elapsedNow())
+        if seekTarget != nil {
+            seekGeneration += 1
+            seekTarget = nil
+            p.item.cancelPendingSeeks()
         }
-        // LAN to Tailscale handoff check for network stream failure
-        if p.resolved.kind == .streaming, !p.entry.song.isYouTube {
-            let pathChanged = (services.networkChangeCount?() ?? 0) != trackedNetworkChangeCount
-            let addressChanged = services.currentBaseURL?() != trackedBaseURL
-            if pathChanged || addressChanged {
-                PlaybackLog.logger.info("Current stream item failed during network/address change: attempting handoff retry")
-                Task { @MainActor [weak self] in
-                    guard let self, p === self.tracked else { return }
-                    let ok = await self.retryCurrentStreamAfterHandoff(for: p, reason: "stream item failed with network/address change")
-                    if !ok {
-                        self.finishFailedItem(p, message: message)
-                    }
-                }
-                return
-            }
+        if playbackAllowed {
+            isBuffering = true
+            nowPlaying.updatePlayback(elapsed: position, rate: 0)
         }
-        finishFailedItem(p, message: message)
+        watchdog.recordFailure(p, position: position, message: message, kind: kind, engine: self)
     }
 
-    private func finishFailedItem(_ p: PreparedItem, message: String) {
-        guard p === tracked else { return }
-        failedEntryIds.insert(p.entry.id)
-        report("Couldn\u{2019}t play \u{201C}\(p.entry.song.title)\u{201D}: \(message)")
-        consecutiveFailures += 1
-        if p.isRadio || consecutiveFailures >= min(max(order.count, 1), 5) {
-            userWantsPlaying = false
-            stopPlayer()
-            return
+    private func waitForPlayableSource(immediate: Bool) {
+        watchdog.waitForSource(immediate: immediate)
+        isBuffering = playbackAllowed
+        nowPlaying.updatePlayback(elapsed: currentTime, rate: 0, state: .paused)
+    }
+
+    func retryWaitingPlayback(autoplay: Bool = true) {
+        guard let entry = currentEntry, !autoplay || playbackAllowed else { return }
+        if let station = currentRadio, let url = URL(string: station.streamUrl) {
+            guard !autoplay || !services.isInternetOffline else {
+                waitForPlayableSource(immediate: false)
+                return
+            }
+            let resolved = ResolvedSource(url: url, kind: .radio, quality: nil, description: "Live Radio")
+            activate(entry: entry, resolved: resolved, autoplay: autoplay, startAt: 0)
+        } else if !failedEntryIds.contains(entry.id) {
+            load(index: currentIndex, autoplay: autoplay, startAt: currentTime, silent: true)
+        } else if let index = nextExplicitIndex() {
+            load(index: index, autoplay: autoplay, silent: true)
         }
-        if let i = nextExplicitIndex() {
-            load(index: i, autoplay: userWantsPlaying)
+    }
+
+    func finishFailedItem(_ p: PreparedItem, position: TimeInterval, message: String, permanent: Bool) {
+        guard p === tracked, playbackAllowed else { return }
+        if permanent { failedEntryIds.insert(p.entry.id) }
+        report("Couldn’t play “\(p.entry.song.title)”. \(message)")
+        consecutiveFailures += 1
+        if !p.isRadio, consecutiveFailures < 5, let i = nextExplicitIndex(), i != currentIndex {
+            load(index: i, autoplay: true, silent: true)
         } else {
-            userWantsPlaying = false
             stopPlayer()
+            scrobbler.end()
+            currentTime = position
+            waitForPlayableSource(immediate: false)
         }
     }
 }

@@ -87,6 +87,7 @@ extension PlayerEngine {
         guard hostStart.isValid, lead > 0.05 else { return false }
         job.source.automation.setFade([[job.at, 1], [job.at + crossover * Double(job.old.rate), 0]])
         deck.setRate(job.rate, time: at, atHostTime: hostStart)
+        deck.automaticallyWaitsToMinimizeStalling = true
         job.hostStart = hostStart
         Log.playback.info("Retempo to \(String(format: "%.4f", job.rate)) in \(String(format: "%.2f", lead))s")
         try? await Task.sleep(for: .seconds(lead + crossover + 0.15))
@@ -95,22 +96,34 @@ extension PlayerEngine {
 
     /// The twin becomes the current deck; the old one, silent now, is dropped.
     private func adoptTwin(_ job: RetempoJob) {
-        retempoJob = nil
         let old = job.old
-        let queued = old.items().filter { $0 !== job.source.item }
+        guard tracked === job.source, old.currentItem === job.source.item,
+              job.twin.currentItem === job.twinItem.item else {
+            dropRetempo(job)
+            retempoEnded(job, outcome: .failed)
+            currentItemChanged()
+            return
+        }
+        retempoJob = nil
+        let successor = nextPrepared
+        successor?.observations.removeAll()
+        nextPrepared = nil
         uninstallPlayerObservers()
-        queued.forEach { old.remove($0) }
         player = job.twin
-        for item in queued where player.canInsert(item, after: nil) { player.insert(item, after: nil) }
         installPlayerObservers()
-        player.automaticallyWaitsToMinimizeStalling = false
+        player.automaticallyWaitsToMinimizeStalling = true
         player.defaultRate = job.rate
         old.pause()
         old.removeAllItems()
         job.source.observations.removeAll()
         job.source.automation.clear()
         job.twinItem.automation.clearFade()
-        if tracked === job.source { tracked = job.twinItem }
+        tracked = job.twinItem
+        if let successor {
+            let fresh = makePrepared(entry: successor.entry, resolved: successor.resolved)
+            player.insert(fresh.item, after: job.twinItem.item)
+            nextPrepared = fresh
+        }
         if let session = mixSession, session.outgoing === job.source { session.outgoing = job.twinItem }
         nowPlaying.updatePlayback(elapsed: elapsedNow(), rate: Double(job.rate))
         retempoEnded(job, outcome: .done)

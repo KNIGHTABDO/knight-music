@@ -110,7 +110,7 @@ struct MiniPlayerView: View {
                 Haptics.impact(.medium)
                 player.togglePlayPause()
             } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: player.showsPauseControl ? "pause.fill" : "play.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Theme.label)
                     .contentTransition(.symbolEffect(.replace))
@@ -118,7 +118,7 @@ struct MiniPlayerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(player.showsPauseControl ? "Pause" : "Play")
 
             controlButton(symbol: "forward.fill", size: 18, weight: .semibold, tint: Theme.label, label: "Next") {
                 Haptics.impact(.light)

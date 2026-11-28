@@ -105,27 +105,29 @@ extension PlayerEngine {
 
     func checkServerQueue() async {
         guard settings.serverQueueSyncEnabled, !services.isOffline, let server = services.server else { return }
-        let revision = queueEditRevision
+        let savedAt = localSavedAt
         let endpoint = services.currentBaseURL?()
         let activation = AppModel.shared?.accountActivation
         do {
             guard let remoteQueue = try await server.getPlayQueue(), !remoteQueue.songs.isEmpty else { return }
-            guard queueEditRevision == revision, services.currentBaseURL?() == endpoint,
+            guard services.currentBaseURL?() == endpoint,
                   AppModel.shared?.accountActivation == activation,
                   settings.serverQueueSyncEnabled else { return }
             let sameQueue = remoteQueue.songs.map(\.id) == serverQueueWindowIds()
             let localCurrentId = currentSong.flatMap { $0.isYouTube ? nil : $0.id }
             let sameCurrent = remoteQueue.currentSongId == localCurrentId
             if sameQueue && sameCurrent { return }
+            let recentlyStarted = lastPlaybackStartedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 30 } ?? false
             let serverNewer: Bool
             if let changed = remoteQueue.changed {
-                serverNewer = localSavedAt.map { changed > $0.addingTimeInterval(2) } ?? true
+                let newerThanLocal = savedAt.map { changed > $0.addingTimeInterval(2) } ?? true
+                serverNewer = newerThanLocal || (recentlyStarted && changed > Date().addingTimeInterval(-30))
             } else {
                 serverNewer = order.isEmpty
             }
-            guard serverNewer, !isPlaying else { return }
+            guard serverNewer else { return }
             serverQueuePreview = remoteQueue
-            serverQueuePreviewRevision = revision
+            serverQueuePreviewRevision = queueEditRevision
             serverQueuePreviewEndpoint = endpoint
             serverQueuePreviewActivation = activation
             serverQueueAvailable = true
@@ -134,11 +136,11 @@ extension PlayerEngine {
         }
     }
 
-    /// Load the server's saved queue (paused at its saved position).
+    /// Apply the remote queue only after the user accepts the offer.
     func resumeServerQueue() {
         guard let remoteQueue = serverQueuePreview, !remoteQueue.songs.isEmpty else { return }
-        // The toast lives a few seconds; don't replace something the user started meanwhile.
-        guard !isPlaying, settings.serverQueueSyncEnabled, serverQueuePreviewRevision == queueEditRevision,
+        // The toast may outlive the queue it was offered against.
+        guard settings.serverQueueSyncEnabled, serverQueuePreviewRevision == queueEditRevision,
               serverQueuePreviewActivation == AppModel.shared?.accountActivation,
               serverQueuePreviewEndpoint == services.currentBaseURL?() else { dismissServerQueue(); return }
         let songs = remoteQueue.songs
@@ -149,15 +151,14 @@ extension PlayerEngine {
         endStation()
         currentRadio = nil
         failedEntryIds = []
-        retriedFromStream = []
         consecutiveFailures = 0
         order = entries
         originalOrder = entries
         shuffleEnabled = false
         currentIndex = start
         dismissServerQueue()
-        userWantsPlaying = false
-        load(index: start, autoplay: false, startAt: position)
+        if userWantsPlaying { beginPlayback() }
+        load(index: start, autoplay: userWantsPlaying, startAt: position)
         if possibleEntries.count > 1 { playerNotice = "That song appears more than once in the saved queue. Choose where to resume." }
         saveQueueNow()
     }

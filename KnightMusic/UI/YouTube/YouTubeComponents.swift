@@ -295,6 +295,7 @@ struct YTCollectionHeader: View {
 struct YTShelfView: View {
     let shelf: YTShelf
     var onHeaderTap: (() -> Void)? = nil
+    var onSelectItem: (() -> Void)? = nil
 
     var body: some View {
         ShelfSection(
@@ -304,7 +305,12 @@ struct YTShelfView: View {
             headerRoute: shelf.more?.destinationRoute(title: shelf.title),
             onHeaderTap: onHeaderTap
         ) { item in
-            YTItemTile(item: item)
+            if let onSelectItem {
+                YTItemTile(item: item)
+                    .simultaneousGesture(TapGesture().onEnded { onSelectItem() })
+            } else {
+                YTItemTile(item: item)
+            }
         }
         .scrollClipDisabled()
         .modifier(YouTubeLibraryMatching(songs: shelf.items.compactMap { if case .song(let song) = $0 { return song.song }; return nil }))

@@ -178,7 +178,7 @@ final class DuetCoordinator {
         let media = DuetMedia.shared
         if target == .movies {
             if AppModel.shared?.player.isPlaying == true {
-                return settings.intermission ? "Music plays until a movie starts, then waits for you" : "Music plays until a movie starts"
+                return "Music pauses when a movie starts and resumes when you return"
             }
             return "Shake again or tap Switch"
         }

@@ -24,7 +24,6 @@ final class ShazamService {
     @ObservationIgnored private var collector: PCMClipCollector?
     @ObservationIgnored private var engineObserver: NSObjectProtocol?
     @ObservationIgnored private var capturing = false
-    @ObservationIgnored private var playerWasPlaying = false
 
     func configure(app: AppModel) {
         self.app = app
@@ -180,8 +179,9 @@ final class ShazamService {
     }
 
     private func startCapture(into collector: PCMClipCollector) throws {
-        playerWasPlaying = app?.player.userWantsPlaying ?? false
         capturing = true
+        app?.player.audioSession.cancelActivation()
+        app?.player.audioSession.isCapturing = true
         let session = AVAudioSession.sharedInstance()
         func attempt(_ step: String, _ body: () throws -> Void) throws {
             do { try body() } catch { throw CaptureError(step: step, underlying: error as NSError) }
@@ -249,15 +249,20 @@ final class ShazamService {
         tearDownEngine()
         collector = nil
         let session = AVAudioSession.sharedInstance()
-        if playerWasPlaying {
-            app?.player.audioSession.activate()
-            if let player = app?.player, !player.isPlaying { player.resume() }
-        } else {
-            // Reactivating a non-mixable session here would cut off whatever app the user is listening to.
+        let player = app?.player
+        player?.audioSession.isCapturing = false
+        player?.audioSession.cancelActivation()
+        if player?.userWantsPlaying == true {
+            if let player, player.playbackAllowed {
+                if player.isPlaying { player.audioSession.activate() } else { player.resume() }
+            }
+        } else if !DuetMedia.movieHasFocus {
             do {
                 try session.setActive(false, options: .notifyOthersOnDeactivation)
+                try session.setCategory(.playback, mode: .default)
             } catch {
-                Log.app.warning("Recognition couldn't release the audio session: \(error.localizedDescription)")
+                Log.app.warning("Recognition couldn't restore the audio session: \(error.localizedDescription)")
+                player?.report("Couldn’t restore playback audio after recognition. \(error.localizedDescription)")
             }
         }
     }

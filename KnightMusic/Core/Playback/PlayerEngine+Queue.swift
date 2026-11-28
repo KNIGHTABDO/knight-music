@@ -65,8 +65,7 @@ extension PlayerEngine {
     func skip(to index: Int) {
         guard order.indices.contains(index), currentRadio == nil else { return }
         remote?.cancelSeeking()
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         if index == currentIndex {
             seek(to: 0)
             resume()

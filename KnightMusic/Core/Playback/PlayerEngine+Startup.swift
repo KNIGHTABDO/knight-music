@@ -33,7 +33,8 @@ extension PlayerEngine {
     }
 
     func kickStartIfBuffered(_ p: PreparedItem) {
-        guard p === tracked, p.resolved.kind == .streaming, userWantsPlaying, !isInterrupted, seekTarget == nil,
+        guard p === tracked, p.resolved.kind == .streaming, playbackAllowed, !watchdog.isRecovering,
+              !isRetryingHandoff, !isScrubbing, seekTarget == nil,
               p.kicks < Self.maxKicksPerStart, player.currentItem === p.item, p.item.status == .readyToPlay,
               player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
               // AutoMix and retempo drive their own decks and rates; never interfere with a blend.

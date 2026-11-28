@@ -33,6 +33,7 @@ struct PlaybackSettings: Equatable, Sendable {
     var downloadFormat: String? = nil
     var downloadOnCellular: Bool = true
     var gapless: Bool = true
+    var keepPlayingOnHeadphoneDisconnect = false
     /// Apple-Music-style AutoMix: beat-matched transitions planned by the server.
     var autoMix: Bool = true
     var autoMixKeepsAlbums: Bool = true

@@ -51,14 +51,6 @@ struct DuetSettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $settings.intermission) {
-                    Label("Intermission", systemImage: "pause.circle")
-                }
-            } footer: {
-                Text("Music always pauses when a movie starts. With Intermission on, it picks up where it stopped when the movie ends or when you switch back to Knight Music.")
-            }
-
-            Section {
                 if duet.hasStage {
                     Button {
                         DuetCoordinator.shared.reloadStreamora()

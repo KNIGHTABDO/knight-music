@@ -20,7 +20,10 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
         session = URLSession(configuration: configuration)
     }
 
-    static func url(videoId: String) -> URL? { URL(string: "\(scheme)://\(videoId)/audio.m4a") }
+    static func url(videoId: String, serverOnly: Bool = false) -> URL? {
+        let suffix = serverOnly ? "?server=1" : ""
+        return URL(string: "\(scheme)://\(videoId)/audio.m4a\(suffix)")
+    }
 
     static func videoId(in url: URL) -> String? { url.scheme == scheme ? url.host : nil }
 
@@ -28,8 +31,9 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
         guard let url = loadingRequest.request.url, let videoId = Self.videoId(in: url) else { return false }
         let key = ObjectIdentifier(loadingRequest)
+        let serverOnly = url.query == "server=1"
         let task = Task.detached(priority: .userInitiated) { [weak self] in
-            await self?.serve(loadingRequest, videoId: videoId)
+            await self?.serve(loadingRequest, videoId: videoId, serverOnly: serverOnly)
             self?.finished(key)
         }
         lock.lock()
@@ -52,9 +56,19 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
         lock.unlock()
     }
 
-    private func serve(_ request: AVAssetResourceLoadingRequest, videoId: String) async {
+    private func serve(_ request: AVAssetResourceLoadingRequest, videoId: String, serverOnly: Bool) async {
         do {
-            var stream = try await YouTubeMusic.shared.stream(videoId: videoId)
+            var stream: YTStream
+            if serverOnly {
+                let config = await YouTubeConfigStore.shared.current()
+                if config.disabled { throw YouTubeError.disabled(config.message) }
+                guard let fallback = await YouTubeMusic.shared.serverStream(videoId: videoId) else {
+                    throw YouTubeError.unavailable("The YouTube audio fallback server isn’t configured.")
+                }
+                stream = fallback
+            } else {
+                stream = try await YouTubeMusic.shared.stream(videoId: videoId)
+            }
             let length: Int64
             if let known = stream.contentLength {
                 length = known
@@ -114,7 +128,7 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                     throw YouTubeError.invalidResponse
                 }
                 let status = http.statusCode
-                if status == 403 || status == 410 || status == 404, !renewed {
+                if status == 403 || status == 410 || status == 404, !renewed, !serverOnly {
                     // The URL expired or was revoked: mint a new one and continue from the same offset.
                     bytes.task.cancel()
                     renewed = true

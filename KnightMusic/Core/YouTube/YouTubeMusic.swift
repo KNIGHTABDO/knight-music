@@ -125,6 +125,7 @@ actor YouTubeMusic {
         async let artists = searchItems(query, params: params["artists"])
         async let playlists = searchItems(query, params: params["playlists"])
         let all = await [songs, videos, albums, artists, playlists]
+        try Task.checkCancellation()
         if all.allSatisfy({ $0 == nil }) {
             // Every filtered search failed: report the first real error.
             _ = try await call("search", ["query": query])
@@ -155,7 +156,9 @@ actor YouTubeMusic {
         do {
             return YouTubeParser.search(try await call("search", body))
         } catch {
-            Log.api.warning("YouTube search (\(params ?? "all")) failed: \(error.localizedDescription)")
+            if !Task.isCancelled {
+                Log.api.warning("YouTube search (\(params ?? "all")) failed: \(error.localizedDescription)")
+            }
             return nil
         }
     }
@@ -420,12 +423,17 @@ actor YouTubeMusic {
             _ = await visitor(forceNew: true)
             if let stream = await tryClients(videoId, config: await store.config, reasons: &reasons) { return stream }
         }
-        if let url = await store.server("yt/audio/\(videoId)") {
+        if let stream = await serverStream(videoId: videoId) {
             Log.playback.info("YouTube \(videoId): using the AutoMix server (\(reasons.joined(separator: "; ")))")
-            return YTStream(url: url, userAgent: nil, contentLength: nil, client: "server",
-                            expires: .distantFuture, chunkSize: 8 << 20)
+            return stream
         }
         throw YouTubeError.unavailable(reasons.last ?? "YouTube Music has no playable audio for this song.")
+    }
+
+    func serverStream(videoId: String) async -> YTStream? {
+        guard let url = await store.server("yt/audio/\(videoId)") else { return nil }
+        return YTStream(url: url, userAgent: nil, contentLength: nil, client: "server",
+                        expires: .distantFuture, chunkSize: 8 << 20)
     }
 
     private func tryClients(_ videoId: String, config: YouTubeConfig, reasons: inout [String]) async -> YTStream? {

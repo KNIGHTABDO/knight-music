@@ -112,6 +112,11 @@ final class IntroFilmController: UIViewController {
 
     /// Solo ambient: the film respects the silent switch and doesn't ride over someone else's audio.
     private func startAudio() {
+        let music = AppModel.shared?.player
+        if music?.userWantsPlaying == true || music?.audioSession.isCapturing == true || DuetMedia.movieHasFocus {
+            player.isMuted = true
+            return
+        }
         let session = AVAudioSession.sharedInstance()
         previousCategory = session.category
         do {
@@ -119,17 +124,27 @@ final class IntroFilmController: UIViewController {
             try session.setActive(true)
         } catch {
             Log.app.error("Intro audio session failed: \(error.localizedDescription)")
+            AppModel.shared?.player.report("Couldn’t start intro audio. \(error.localizedDescription)")
         }
     }
 
     private func restoreAudio() {
+        let music = AppModel.shared?.player
+        guard music?.audioSession.isCapturing != true else { return }
+        if let music, music.userWantsPlaying {
+            if music.playbackAllowed {
+                if music.isPlaying { music.audioSession.activate() } else { music.resume() }
+            }
+            return
+        }
+        guard let previousCategory, !DuetMedia.movieHasFocus else { return }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setActive(false, options: .notifyOthersOnDeactivation)
-            // PlayerEngine re-activates .playback whenever it starts; leave the category ready for it.
-            try session.setCategory(previousCategory ?? .playback, mode: .default)
+            try session.setCategory(previousCategory, mode: .default)
         } catch {
             Log.app.error("Intro audio restore failed: \(error.localizedDescription)")
+            AppModel.shared?.player.report("Couldn’t restore playback audio after the intro. \(error.localizedDescription)")
         }
     }
 

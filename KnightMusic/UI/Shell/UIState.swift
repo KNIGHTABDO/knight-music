@@ -10,6 +10,7 @@ final class UIState {
 
     enum PlayerPanel: Hashable { case artwork, lyrics, queue }
 
+    let searchSession = SearchSession()
     var selectedTab: Tab = .home
     var isPlayerPresented = false
     var playerPanel: PlayerPanel = .artwork

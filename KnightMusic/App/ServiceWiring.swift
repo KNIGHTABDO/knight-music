@@ -110,6 +110,7 @@ extension AppModel {
             s.downloadMaxBitRate = self.settings.downloadMaxBitRate
             s.downloadFormat = (dlFormat.isEmpty || dlFormat == "raw") ? nil : dlFormat
             s.gapless = self.settings.gaplessEnabled
+            s.keepPlayingOnHeadphoneDisconnect = self.settings.keepPlayingOnHeadphoneDisconnect
             s.autoMix = self.settings.autoMixEnabled
             s.autoMixKeepsAlbums = self.settings.autoMixKeepsAlbums
             s.replayGain = ReplayGainMode(rawValue: self.settings.replayGainMode.rawValue) ?? .off
@@ -202,6 +203,7 @@ extension AppModel {
             _ = settings.manualOfflineEnabled
             _ = settings.streamCacheLimitMB
             _ = settings.gaplessEnabled
+            _ = settings.keepPlayingOnHeadphoneDisconnect
             _ = settings.autoMixEnabled
             _ = settings.autoMixKeepsAlbums
             _ = settings.replayGainMode

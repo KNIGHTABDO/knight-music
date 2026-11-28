@@ -2,58 +2,39 @@ import SwiftUI
 
 /// Search results from YouTube Music for the Search tab's "YouTube Music" source.
 struct YouTubeSearchResultsView: View {
-    let query: String
+    let session: SearchSession
+    let account: Int?
     @Binding var scope: SearchView.SearchScope
     var onSelectResult: (() -> Void)? = nil
 
-    @Environment(PlayerEngine.self) private var player
-
-    @State private var results: YTSearchResults?
-    @State private var resultsQuery = ""
-    @State private var errorMessage: String?
-    @State private var notice: String?
-
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 28) {
-            if let notice {
-                Label(notice, systemImage: "info.circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.secondaryLabel)
-                    .padding(.horizontal, Theme.margin)
-            }
-            if let errorMessage {
-                EmptyStateView(title: "YouTube Music Unavailable", systemImage: "exclamationmark.triangle",
-                               message: errorMessage, actionTitle: "Try Again") {
-                    self.errorMessage = nil
-                    resultsQuery = ""
-                    Task { await search() }
+        if let snapshot = session.snapshot(for: .youTube, account: account),
+           case .youTube(let results, let notice) = snapshot.results {
+            LazyVStack(alignment: .leading, spacing: 28) {
+                if let notice {
+                    Label(notice, systemImage: "info.circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.secondaryLabel)
+                        .padding(.horizontal, Theme.margin)
                 }
-                .padding(.top, 60)
-            } else if let results, resultsQuery == query {
-                if results.isEmpty || isScopeEmpty(results) {
-                    EmptyStateView(
-                        title: emptyStateTitle,
-                        systemImage: "magnifyingglass",
-                        message: emptyStateMessage
-                    )
-                    .padding(.top, 60)
+                if isScopeEmpty(results) {
+                    EmptyStateView(title: emptyStateTitle, systemImage: "magnifyingglass",
+                                   message: emptyStateMessage(snapshot.query.text))
+                        .padding(.top, 60)
                 } else {
                     sections(results)
                 }
-            } else {
-                SkeletonRowList(count: 6)
             }
+            .padding(.vertical, 16)
+            .animation(.smooth(duration: 0.2), value: scope)
         }
-        .padding(.vertical, 16)
-        .animation(.smooth(duration: 0.2), value: scope)
-        .task(id: query) { await search() }
     }
 
     private var emptyStateTitle: String {
         "No " + (scope == .top ? "Results" : scope.rawValue)
     }
 
-    private var emptyStateMessage: String {
+    private func emptyStateMessage(_ query: String) -> String {
         let name = scope == .top ? "results" : scope.rawValue.lowercased()
         return "YouTube Music has no " + name + " for “" + query + "”"
     }
@@ -78,22 +59,22 @@ struct YouTubeSearchResultsView: View {
             if !results.artists.isEmpty {
                 YTShelfView(shelf: YTShelf(title: "Artists", items: results.artists.map(YTItem.artist)), onHeaderTap: {
                     withAnimation(.snappy(duration: 0.25)) { scope = .artists }
-                })
+                }, onSelectItem: onSelectResult)
             }
             if !results.albums.isEmpty {
                 YTShelfView(shelf: YTShelf(title: "Albums", items: results.albums.map(YTItem.album)), onHeaderTap: {
                     withAnimation(.snappy(duration: 0.25)) { scope = .albums }
-                })
+                }, onSelectItem: onSelectResult)
             }
             if !results.videos.isEmpty {
                 YTShelfView(shelf: YTShelf(title: "Videos", items: results.videos.map(YTItem.song)), onHeaderTap: {
                     withAnimation(.snappy(duration: 0.25)) { scope = .songs }
-                })
+                }, onSelectItem: onSelectResult)
             }
             if !results.playlists.isEmpty {
                 YTShelfView(shelf: YTShelf(title: "Playlists", items: results.playlists.map(YTItem.playlist)), onHeaderTap: {
                     withAnimation(.snappy(duration: 0.25)) { scope = .playlists }
-                })
+                }, onSelectItem: onSelectResult)
             }
         case .songs:
             songs(results.songs + results.videos, title: nil, showsMore: false)
@@ -135,24 +116,4 @@ struct YouTubeSearchResultsView: View {
         }
     }
 
-    private func search() async {
-        let text = query
-        guard !text.isEmpty, resultsQuery != text || results == nil else { return }
-        let config = await YouTubeConfigStore.shared.current()
-        notice = config.message
-        do {
-            let found = try await YouTubeMusic.shared.search(text)
-            guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.2)) {
-                results = found
-                resultsQuery = text
-                errorMessage = nil
-            }
-        } catch is CancellationError {
-        } catch {
-            guard !Task.isCancelled else { return }
-            Log.api.warning("YouTube Music search failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
-        }
-    }
 }

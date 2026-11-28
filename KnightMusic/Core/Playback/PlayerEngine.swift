@@ -37,6 +37,7 @@ final class PreparedItem {
     let item: AVPlayerItem
     let entry: QueueEntry
     let resolved: ResolvedSource
+    var networkChangeCount: Int?
     var observations: [NSKeyValueObservation] = []
     /// AutoMix gain/filter automation, applied by the item's audio tap.
     let automation = MixAutomation()
@@ -135,7 +136,7 @@ final class PlayerEngine {
     @ObservationIgnored var services = PlaybackServices()
     @ObservationIgnored weak var downloads: DownloadManager?
     @ObservationIgnored let nowPlaying = NowPlayingCenter()
-    @ObservationIgnored let audioSession = AudioSessionController()
+    @ObservationIgnored let audioSession = AudioSessionController(session: .sharedInstance())
     @ObservationIgnored var remote: RemoteCommands?
     @ObservationIgnored let queueStore = PlayQueueStore()
     @ObservationIgnored var onStarChanged: ((_ songId: String, _ starred: Bool) -> Void)?
@@ -156,7 +157,6 @@ final class PlayerEngine {
     @ObservationIgnored var userWantsPlaying = false
     @ObservationIgnored var failedEntryIds: Set<UUID> = []
     @ObservationIgnored var consecutiveFailures = 0
-    @ObservationIgnored var retriedFromStream: Set<UUID> = []
     @ObservationIgnored var scrobbleBegun = false
     @ObservationIgnored var sleepFade: Float = 1
     @ObservationIgnored var endOfSongArmed = false
@@ -188,22 +188,34 @@ final class PlayerEngine {
     @ObservationIgnored var isInterrupted = false
     /// Cold-launch play tap is waiting for the server address; a second tap pauses instead of being swallowed.
     @ObservationIgnored var isAwaitingAddress = false
-    @ObservationIgnored var streamRetryHistory: [UUID: [TimeInterval]] = [:]
-    @ObservationIgnored var bufferingStartedAt: TimeInterval?
-    @ObservationIgnored var trackedNetworkChangeCount = 0
-    @ObservationIgnored var trackedBaseURL: URL?
+    @ObservationIgnored let watchdog = PlaybackWatchdog()
     @ObservationIgnored var isRetryingHandoff = false
+    @ObservationIgnored var interruptionPreventsResume = false
+    @ObservationIgnored var lastPlaybackStartedAt: TimeInterval?
+    @ObservationIgnored var lastUserPauseRevision = 0
     @ObservationIgnored var playbackLoadRevision = 0
     @ObservationIgnored var stationRefillTask: Task<Void, Never>?
     @ObservationIgnored var stationDatabase: DatabaseWriter?
 
     var settings: PlaybackSettings { services.settings }
+    var playbackAllowed: Bool {
+        userWantsPlaying && !isInterrupted && !interruptionPreventsResume && !DuetMedia.movieHasFocus
+    }
+
+    func beginPlayback() {
+        userWantsPlaying = true
+        interruptionPreventsResume = false
+        lastPlaybackStartedAt = ProcessInfo.processInfo.systemUptime
+        DuetMedia.shared.musicStartedPlaying()
+        if playbackAllowed { audioSession.activate() }
+    }
 
     init() {
         sleepTimer.player = self
         installPlayerObservers()
         installItemNotifications()
         wireAudioSession()
+        watchdog.start(engine: self)
         remote = RemoteCommands(engine: self)
         streamCache.onActivity = { [weak self] transfers in
             Task { @MainActor in
@@ -221,6 +233,7 @@ final class PlayerEngine {
     /// Wire collaborators and restore the saved queue (paused). Call once at launch after the database is ready.
     func configure(services: PlaybackServices, downloads: DownloadManager, database: DatabaseWriter) {
         self.services = services
+        audioSession.updateRoutePreference()
         self.downloads = downloads
         nowPlaying.artwork = services.artwork
         streamCache.configure(database: database)
@@ -242,6 +255,8 @@ final class PlayerEngine {
 
     /// Call when settings changed (ReplayGain, gapless, quality...).
     func settingsDidChange() {
+        audioSession.updateRoutePreference()
+        watchdog.connectivityChanged()
         remote?.refresh()
         applyVolume()
         applyAudioEffects()
@@ -273,18 +288,8 @@ final class PlayerEngine {
 
     /// Call when connectivity changed: re-prepares the next item and flushes pending scrobbles.
     func networkDidChange() {
-        if !services.isOffline { failedEntryIds = [] }
         remote?.refresh()
-        if isBuffering, let tracked, tracked.resolved.kind == .streaming, !isRetryingHandoff {
-            PlaybackLog.logger.info("Network path changed while stream is buffering: attempting handoff retry")
-            isRetryingHandoff = true
-            Task { @MainActor [weak self, weak tracked] in
-                if let tracked {
-                    await self?.retryCurrentStreamAfterHandoff(for: tracked, reason: "network path changed while buffering")
-                }
-                self?.isRetryingHandoff = false
-            }
-        }
+        watchdog.connectivityChanged()
         if let next = nextPrepared, services.isOffline, next.resolved.kind == .streaming {
             prepareNext()
         } else if nextPrepared == nil, tracked != nil {
@@ -306,7 +311,6 @@ final class PlayerEngine {
         endStation()
         currentRadio = nil
         failedEntryIds = []
-        retriedFromStream = []
         consecutiveFailures = 0
         shuffleEnabled = shuffle
         let start = min(max(startAt ?? (shuffle ? Int.random(in: 0..<entries.count) : 0), 0), entries.count - 1)
@@ -320,8 +324,7 @@ final class PlayerEngine {
             order = entries
             currentIndex = start
         }
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         load(index: currentIndex, autoplay: true)
         saveQueueNow()
     }
@@ -344,21 +347,35 @@ final class PlayerEngine {
         originalOrder = [entry]
         currentIndex = 0
         shuffleEnabled = false
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         let resolved = ResolvedSource(url: url, kind: .radio, quality: nil, description: "Live Radio")
         activate(entry: entry, resolved: resolved, autoplay: true, startAt: 0)
         remote?.refresh()
     }
 
+    var showsPauseControl: Bool { isPlaying || isBuffering }
+
     func togglePlayPause() {
-        if isPlaying || isAwaitingAddress { pause() } else { resume() }
+        if showsPauseControl {
+            pause()
+        } else {
+            resume()
+        }
     }
 
     func pause() {
-        isAwaitingAddress = false
-        playbackLoadRevision += 1
         userWantsPlaying = false
+        lastUserPauseRevision &+= 1
+        suspendPlayback()
+        savePositionNow()
+        scheduleServerSave(immediate: false)
+    }
+
+    func suspendPlayback() {
+        playbackLoadRevision += 1
+        isAwaitingAddress = false
+        audioSession.cancelActivation()
+        watchdog.cancelWork()
         remote?.cancelSeeking()
         settleRetempo()
         player.pause()
@@ -366,16 +383,21 @@ final class PlayerEngine {
         isPlaying = false
         isBuffering = false
         nowPlaying.updatePlayback(elapsed: elapsedNow(), rate: 0, state: .paused)
-        savePositionNow()
-        scheduleServerSave(immediate: false)
     }
 
     func resume() {
         guard !order.isEmpty else { return }
-        userWantsPlaying = true
-        audioSession.activate()
-        if tracked == nil {
-            load(index: currentIndex, autoplay: true, startAt: currentTime)
+        if !userWantsPlaying, let entry = currentEntry { failedEntryIds.remove(entry.id) }
+        beginPlayback()
+        guard playbackAllowed else { return }
+        if tracked == nil || watchdog.hasFailure || tracked?.item.status == .failed {
+            watchdog.connectivityChanged()
+            if let tracked {
+                isBuffering = true
+                if !watchdog.hasFailure { handleFailure(tracked) }
+            } else {
+                retryWaitingPlayback()
+            }
             return
         }
         if let tracked, let currentSong, !currentSong.isYouTube, !isLocal(currentSong), services.isResolvingAddress?() == true {
@@ -391,7 +413,7 @@ final class PlayerEngine {
                 self.isAwaitingAddress = false
                 self.isBuffering = false
                 guard self.tracked === tracked, self.playbackLoadRevision == loadRevision,
-                      AppModel.shared?.accountActivation == activation, self.userWantsPlaying else { return }
+                      AppModel.shared?.accountActivation == activation, self.playbackAllowed else { return }
                 if tracked.resolved.kind == .streaming,
                    let curBase = self.services.currentBaseURL?(),
                    !tracked.resolved.url.absoluteString.hasPrefix(curBase.absoluteString) {
@@ -426,10 +448,9 @@ final class PlayerEngine {
             finishQueue()
             return
         }
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         // Fast path: the gapless next item is already prepared.
-        if repeatMode != .one, let prepared = nextPrepared, order.indices.contains(target),
+        if playbackAllowed, repeatMode != .one, let prepared = nextPrepared, order.indices.contains(target),
            order[target].id == prepared.entry.id {
             player.advanceToNextItem()
             player.play()
@@ -451,8 +472,7 @@ final class PlayerEngine {
             return
         }
         let target = currentIndex > 0 ? currentIndex - 1 : order.count - 1
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         load(index: target, autoplay: true, scanBackward: true)
     }
 
@@ -470,6 +490,7 @@ final class PlayerEngine {
         seekGeneration += 1
         let generation = seekGeneration
         seekTarget = target
+        watchdog.cancelWork()
         currentTime = target
         tracked.quickStart = true
         tracked.kicks = 0
@@ -488,7 +509,10 @@ final class PlayerEngine {
     }
 
     /// Scrubbing API for sliders: ticks stop overwriting `currentTime` until `endScrubbing`.
-    func beginScrubbing() { isScrubbing = true }
+    func beginScrubbing() {
+        isScrubbing = true
+        watchdog.cancelWork()
+    }
     func scrub(to time: TimeInterval) { currentTime = max(0, duration > 0 ? min(time, duration) : time) }
     func endScrubbing(at time: TimeInterval) {
         isScrubbing = false
@@ -599,7 +623,8 @@ final class PlayerEngine {
     // MARK: Elapsed helper
 
     func elapsedNow() -> TimeInterval {
+        guard let tracked, player.currentItem === tracked.item else { return currentTime }
         let t = player.currentTime().seconds
-        return t.isFinite && t >= 0 ? (tracked?.songTime(t) ?? t) : currentTime
+        return t.isFinite && t >= 0 ? tracked.songTime(t) : currentTime
     }
 }

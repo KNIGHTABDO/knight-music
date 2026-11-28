@@ -471,6 +471,7 @@ extension PlayerEngine {
         deck.automaticallyWaitsToMinimizeStalling = false
         deck.setRate(session.deckRate, time: CMTime(seconds: incoming.itemTime(session.b.start), preferredTimescale: 600_000),
                      atHostTime: hostStart)
+        deck.automaticallyWaitsToMinimizeStalling = true
         session.phase = .scheduled
         Log.playback.info("AutoMix scheduled in \(String(format: "%.2f", (hostStart - now).seconds))s at rate \(String(format: "%.4f", session.rate))")
     }
@@ -488,7 +489,7 @@ extension PlayerEngine {
         player = deck
         spareDeck = outgoingPlayer          // busy until the tail ends; `takeSpareDeck` knows
         installPlayerObservers()
-        player.automaticallyWaitsToMinimizeStalling = false
+        player.automaticallyWaitsToMinimizeStalling = true
         player.defaultRate = session.deckRate
         session.statusObservation = nil
         mixSession = nil
@@ -649,7 +650,9 @@ extension PlayerEngine {
         player.automaticallyWaitsToMinimizeStalling = false
         other.automaticallyWaitsToMinimizeStalling = false
         player.setRate(mainRate, time: player.currentTime(), atHostTime: start)
+        player.automaticallyWaitsToMinimizeStalling = true
         other.setRate(otherRate, time: other.currentTime(), atHostTime: start)
+        other.automaticallyWaitsToMinimizeStalling = true
         return true
     }
 

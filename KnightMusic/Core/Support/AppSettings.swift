@@ -48,6 +48,9 @@ final class AppSettings {
     var manualOfflineEnabled: Bool { didSet { save(manualOfflineEnabled, "manualOfflineEnabled") } }
 
     var streamCacheLimitMB: Int { didSet { save(streamCacheLimitMB, "streamCacheLimitMB") } }
+    var keepPlayingOnHeadphoneDisconnect: Bool {
+        didSet { save(keepPlayingOnHeadphoneDisconnect, "keepPlayingOnHeadphoneDisconnect") }
+    }
     var gaplessEnabled: Bool { didSet { save(gaplessEnabled, "gaplessEnabled") } }
     var autoMixEnabled: Bool { didSet { save(autoMixEnabled, "autoMixEnabled") } }
     /// Consecutive tracks of one album, played in order, keep the album's own transitions instead of mixing.
@@ -86,6 +89,7 @@ final class AppSettings {
         offlineMode = OfflineMode(rawValue: string("offlineMode", "")) ?? .automatic
         manualOfflineEnabled = bool("manualOfflineEnabled", false)
         streamCacheLimitMB = int("streamCacheLimitMB", 2048)
+        keepPlayingOnHeadphoneDisconnect = bool("keepPlayingOnHeadphoneDisconnect", false)
         gaplessEnabled = bool("gaplessEnabled", true)
         autoMixEnabled = bool("autoMixEnabled", true)
         autoMixKeepsAlbums = bool("autoMixKeepsAlbums", true)
@@ -121,6 +125,7 @@ final class AppSettings {
         offlineMode = fresh.offlineMode
         manualOfflineEnabled = fresh.manualOfflineEnabled
         streamCacheLimitMB = fresh.streamCacheLimitMB
+        keepPlayingOnHeadphoneDisconnect = fresh.keepPlayingOnHeadphoneDisconnect
         gaplessEnabled = fresh.gaplessEnabled
         autoMixEnabled = fresh.autoMixEnabled
         autoMixKeepsAlbums = fresh.autoMixKeepsAlbums

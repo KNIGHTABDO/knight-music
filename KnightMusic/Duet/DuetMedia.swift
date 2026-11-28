@@ -20,8 +20,8 @@ final class DuetMedia {
     var reclaimMovie: (() -> Void)?
 
     private(set) var activeSources: Set<Source> = []
-    /// Music that a movie interrupted; it resumes when the movie ends or you switch back (Intermission).
-    private var interruptedMusic: (entryID: UUID, intent: Int, accountID: UUID?)?
+    /// The playback selection and user pause revision when the movie took focus.
+    private var interruptedMusic: (entryID: UUID, pause: Int, account: Int)?
     private var releaseTask: Task<Void, Never>?
 
     var hasMovie: Bool { !activeSources.isEmpty }
@@ -33,8 +33,9 @@ final class DuetMedia {
     private func canResumeMusic(_ app: AppModel) -> Bool {
         guard let interruptedMusic else { return false }
         return app.player.currentEntry?.id == interruptedMusic.entryID
-            && app.player.playbackLoadRevision == interruptedMusic.intent
-            && app.activeAccount?.id == interruptedMusic.accountID
+            && app.player.lastUserPauseRevision == interruptedMusic.pause
+            && app.accountActivation == interruptedMusic.account
+            && app.player.userWantsPlaying
     }
 
     func movieStarted(_ source: Source) {
@@ -43,11 +44,13 @@ final class DuetMedia {
         activeSources.insert(source)
         guard !Self.movieHasFocus else { return }
         Self.movieHasFocus = true
-        if let app = AppModel.shared, app.player.isPlaying {
+        if let app = AppModel.shared {
             let player = app.player
-            player.pause()
-            if DuetSettings.shared.intermission, let entry = player.currentEntry {
-                interruptedMusic = (entry.id, player.playbackLoadRevision, app.activeAccount?.id)
+            if player.userWantsPlaying, player.isPlaying || player.watchdog.isRecovering || player.isAwaitingAddress {
+                player.suspendPlayback()
+                if let entry = player.currentEntry {
+                    interruptedMusic = (entry.id, player.lastUserPauseRevision, app.accountActivation)
+                }
             }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -88,7 +91,9 @@ final class DuetMedia {
     }
 
     private func giveFocusToMusic(resume: Bool) {
+        releaseTask?.cancel()
         releaseTask = nil
+        guard Self.movieHasFocus else { return }
         Self.movieHasFocus = false
         defer { interruptedMusic = nil }
         guard let app = AppModel.shared else { return }

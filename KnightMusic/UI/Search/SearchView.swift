@@ -9,12 +9,34 @@ struct SearchView: View {
     @Environment(HermesService.self) private var hermes: HermesService?
 
     @State private var query = ""
-    @State private var debouncedQuery = ""
-    @State private var searchResults: SearchResults? = nil
-    @State private var isSearching = false
+    @FocusState private var searchFocused: Bool
+    @State private var retry = 0
     @State private var recentSearches: [String] = []
-    @State private var scope: SearchScope = .top
+    @State private var fallbackSession = SearchSession()
     @AppStorage("search_source") private var source: SearchSource = .library
+
+    private var session: SearchSession { ui?.searchSession ?? fallbackSession }
+    private var scope: SearchScope {
+        get { session.scope(for: source) }
+        nonmutating set { session.setScope(newValue, for: source) }
+    }
+    private var request: SearchSession.Query {
+        SearchSession.Query(source: source, text: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                            account: AppModel.shared?.accountActivation)
+    }
+    private var snapshot: SearchSession.Snapshot? {
+        session.snapshot(for: source, account: request.account)
+    }
+    private var committedQuery: String { snapshot?.query.text ?? "" }
+    private var searchResults: SearchResults? {
+        guard case .library(let results)? = snapshot?.results else { return nil }
+        return results
+    }
+
+    private struct SearchTaskID: Hashable {
+        let query: SearchSession.Query
+        let retry: Int
+    }
 
     enum SearchSource: String, CaseIterable, Identifiable {
         case library = "Library"
@@ -31,38 +53,57 @@ struct SearchView: View {
         var id: String { rawValue }
     }
 
+    private struct SearchDwellID: Hashable {
+        let query: SearchSession.Query
+        let scope: SearchScope
+        let hasResults: Bool
+    }
+
     var body: some View {
         let playlistsQuery = library.playlists()
         let matchedPlaylists = matchingPlaylists(playlistsQuery.value)
+        let request = self.request
+        let snapshot = self.snapshot
+        let error = session.error(for: request)
+        let loading = !request.text.isEmpty && request != snapshot?.query && error == nil
+        let scopeBinding = Binding(get: { scope }, set: { scope = $0 })
         ScrollView {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            SearchFilterBar(source: $source, scope: scopeBinding, showsScopes: !request.text.isEmpty || snapshot != nil)
 
-            SearchFilterBar(source: $source, scope: $scope, showsScopes: !trimmed.isEmpty)
-
-            if trimmed.isEmpty {
-                emptyQueryView
-            } else if source == .youTube {
-                YouTubeSearchResultsView(query: debouncedQuery, scope: $scope, onSelectResult: { addRecentSearch(debouncedQuery) })
-            } else if let results = searchResults {
-                if isEmpty(results, playlists: matchedPlaylists) && !isSearching {
-                    VStack(spacing: 24) {
-                        EmptyStateView(
-                            title: "No Results",
-                            systemImage: "magnifyingglass",
-                            message: "No results found for \u{201C}\(debouncedQuery)\u{201D}"
-                        )
-
-                        if hermes?.settings.isConfigured == true {
-                            askKnightButton(query: debouncedQuery.isEmpty ? trimmed : debouncedQuery)
+            if request.text.isEmpty, let snapshot {
+                retainedResultsHeader(snapshot.query.text)
+            }
+            if let error {
+                EmptyStateView(title: "Search unavailable", systemImage: "exclamationmark.triangle",
+                               message: error, actionTitle: "Try again") { retry &+= 1 }
+                    .padding(.top, 32)
+            }
+            if let snapshot {
+                let hasResults = self.hasResults(snapshot.results, playlists: matchedPlaylists)
+                searchContent(snapshot, scope: scopeBinding, playlists: matchedPlaylists)
+                    .opacity(loading ? 0.45 : 1)
+                    .allowsHitTesting(!loading)
+                    .accessibilityHidden(loading)
+                    .overlay(alignment: .topTrailing) {
+                        if loading {
+                            ProgressView()
+                                .accessibilityLabel("Searching")
+                                .padding(.horizontal, Theme.margin)
                         }
                     }
-                    .padding(.top, 80)
-                } else {
-                    resultsView(results: results, playlists: matchedPlaylists)
-                }
-            } else {
-                SkeletonRowList(count: 6)
-                    .padding(.top, 16)
+                    .task(id: SearchDwellID(query: snapshot.query, scope: scope, hasResults: hasResults)) {
+                        guard hasResults else { return }
+                        do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        addRecentSearch(snapshot.query.text)
+                    }
+            } else if loading {
+                ProgressView()
+                    .accessibilityLabel("Searching")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+            } else if request.text.isEmpty {
+                emptyQueryView
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -71,12 +112,10 @@ struct SearchView: View {
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, prompt: source == .youTube ? "Search YouTube Music" : "Artists, Albums, Songs and More")
+        .searchFocused($searchFocused)
         .sensoryFeedback(.selection, trigger: scope)
         .sensoryFeedback(.selection, trigger: source)
         .observing(playlistsQuery)
-        .onSubmit(of: .search) {
-            addRecentSearch(query)
-        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -90,57 +129,64 @@ struct SearchView: View {
                 .accessibilityLabel("Recognize Music")
             }
         }
-        .onAppear {
-            loadRecentSearches()
+        .onAppear { loadRecentSearches() }
+        .onChange(of: source, initial: true) { _, source in session.sourceChanged(to: source) }
+        .onChange(of: searchFocused) { _, focused in
+            if focused, query.isEmpty, let snapshot { query = snapshot.query.text }
         }
-        .task(id: "\(source.rawValue):\(query)") {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                debouncedQuery = ""
-                searchResults = nil
-                isSearching = false
-                return
-            }
+        .task(id: SearchTaskID(query: request, retry: retry)) {
+            await session.search(request, library: library)
+        }
+    }
 
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            guard !Task.isCancelled else { return }
+    private func retainedResultsHeader(_ text: String) -> some View {
+        HStack {
+            Text("Results for “\(text)”")
+                .font(.kmSectionTitle)
+                .foregroundStyle(Theme.label)
+            Spacer()
+            Button("Clear") { session.clear(source) }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .accessibilityLabel("Clear search results")
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 16)
+    }
 
-            if debouncedQuery != trimmed { scope = .top }
-            debouncedQuery = trimmed
-
-            if source == .youTube {
-                isSearching = false
-                return
-            }
-
-            isSearching = true
-
-            if let db = library.database {
-                let results: SearchResults?
-                do {
-                    results = try await db.pool.read { db in
-                        try LibraryQueries.search(db, text: trimmed)
+    @ViewBuilder
+    private func searchContent(_ snapshot: SearchSession.Snapshot, scope: Binding<SearchScope>,
+                               playlists: [Playlist]) -> some View {
+        switch snapshot.results {
+        case .youTube:
+            YouTubeSearchResultsView(session: session, account: snapshot.query.account, scope: scope,
+                                     onSelectResult: { addRecentSearch(snapshot.query.text) })
+        case .library(let results):
+            if isEmpty(results, playlists: playlists) {
+                VStack(spacing: 24) {
+                    EmptyStateView(title: "No Results", systemImage: "magnifyingglass",
+                                   message: "No results found for “\(snapshot.query.text)”")
+                    if hermes?.settings.isConfigured == true {
+                        askKnightButton(query: snapshot.query.text)
                     }
-                } catch {
-                    Log.database.error("Search query failed for '\(trimmed)': \(error)")
-                    results = nil
                 }
-                guard !Task.isCancelled else { return }
-                if let results {
-                    withAnimation(.smooth(duration: 0.2)) {
-                        searchResults = results
-                        isSearching = false
-                    }
-                } else {
-                    isSearching = false
-                }
+                .padding(.top, 80)
             } else {
-                let live = library.search(trimmed)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    searchResults = live.value
-                    isSearching = false
-                }
+                resultsView(results: results, playlists: playlists)
+            }
+        }
+    }
+
+    private func hasResults(_ results: SearchSession.Results, playlists: [Playlist]) -> Bool {
+        switch results {
+        case .library(let results): !isEmpty(results, playlists: playlists)
+        case .youTube(let results, _):
+            switch scope {
+            case .top: !results.isEmpty
+            case .songs: !results.songs.isEmpty || !results.videos.isEmpty
+            case .albums: !results.albums.isEmpty
+            case .artists: !results.artists.isEmpty
+            case .playlists: !results.playlists.isEmpty
             }
         }
     }
@@ -261,7 +307,7 @@ struct SearchView: View {
     }
 
     private func matchingPlaylists(_ all: [Playlist]) -> [Playlist] {
-        let q = debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = committedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
         return all.filter { $0.name.localizedCaseInsensitiveContains(q) }
     }
@@ -297,7 +343,7 @@ struct SearchView: View {
             }
 
             if hermes?.settings.isConfigured == true {
-                let currentQuery = debouncedQuery.isEmpty ? query.trimmingCharacters(in: .whitespacesAndNewlines) : debouncedQuery
+                let currentQuery = committedQuery.isEmpty ? query.trimmingCharacters(in: .whitespacesAndNewlines) : committedQuery
                 askKnightButton(query: currentQuery)
             }
         }
@@ -318,7 +364,7 @@ struct SearchView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(debouncedQuery) })
+                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(committedQuery) })
                 Divider().padding(.leading, Theme.margin + 68)
             }
         }
@@ -333,7 +379,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu { AlbumContextMenu(album: album) }
-                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(debouncedQuery) })
+                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(committedQuery) })
             }
         }
         .padding(.horizontal, Theme.margin)
@@ -360,7 +406,7 @@ struct SearchView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(debouncedQuery) })
+                .simultaneousGesture(TapGesture().onEnded { addRecentSearch(committedQuery) })
             }
         }
     }
@@ -374,7 +420,7 @@ struct SearchView: View {
 
     private var topHit: TopHit? {
         guard let results = searchResults, !results.isEmpty else { return nil }
-        let q = debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = committedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return nil }
 
         if let artist = results.artists.first(where: { $0.name.lowercased() == q }) {
@@ -471,7 +517,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .simultaneousGesture(TapGesture().onEnded {
-                    addRecentSearch(debouncedQuery)
+                    addRecentSearch(committedQuery)
                 })
 
             case .album(let album):
@@ -508,7 +554,7 @@ struct SearchView: View {
                     AlbumContextMenu(album: album)
                 }
                 .simultaneousGesture(TapGesture().onEnded {
-                    addRecentSearch(debouncedQuery)
+                    addRecentSearch(committedQuery)
                 })
             }
         }
@@ -524,7 +570,7 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             .simultaneousGesture(TapGesture().onEnded {
-                addRecentSearch(debouncedQuery)
+                addRecentSearch(committedQuery)
             })
         }
         .scrollClipDisabled()
@@ -543,7 +589,7 @@ struct SearchView: View {
                 AlbumContextMenu(album: album)
             }
             .simultaneousGesture(TapGesture().onEnded {
-                addRecentSearch(debouncedQuery)
+                addRecentSearch(committedQuery)
             })
         }
         .scrollClipDisabled()
@@ -564,7 +610,7 @@ struct SearchView: View {
                 Button {
                     Haptics.impact(.medium)
                     player.play(songs, startAt: index, shuffle: false)
-                    addRecentSearch(debouncedQuery)
+                    addRecentSearch(committedQuery)
                 } label: {
                     SongRow(
                         song: song,

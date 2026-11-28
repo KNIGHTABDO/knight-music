@@ -12,7 +12,7 @@ struct PlaybackCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Playback") {
-            Button(player.isPlaying ? "Pause" : "Play") {
+            Button(player.showsPauseControl ? "Pause" : "Play") {
                 player.togglePlayPause()
             }
             .keyboardShortcut(.space, modifiers: [])

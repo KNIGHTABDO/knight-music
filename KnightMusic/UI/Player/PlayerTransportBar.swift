@@ -64,7 +64,7 @@ struct PlayerTransportBar: View {
                 Haptics.impact(.medium)
                 player.togglePlayPause()
             } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: player.showsPauseControl ? "pause.fill" : "play.fill")
                     .font(.system(size: 44, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .contentTransition(.symbolEffect(.replace))
@@ -73,7 +73,7 @@ struct PlayerTransportBar: View {
             }
             .highPriorityGesture(LongPressGesture().onEnded { _ in showSleepTimer = true })
             .help("Long-press for sleep timer")
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(player.showsPauseControl ? "Pause" : "Play")
             .accessibilityAction(named: "Sleep Timer") { showSleepTimer = true }
             .confirmationDialog("Sleep Timer", isPresented: $showSleepTimer, titleVisibility: .visible) {
                 ForEach(SleepTimer.presetMinutes, id: \.self) { minutes in

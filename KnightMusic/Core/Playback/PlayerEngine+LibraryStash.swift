@@ -34,14 +34,12 @@ extension PlayerEngine {
         endStation()
         currentRadio = nil
         failedEntryIds = []
-        retriedFromStream = []
         consecutiveFailures = 0
         shuffleEnabled = stash.shuffle
         originalOrder = stash.originalOrder
         order = stash.order
         currentIndex = stash.index
-        userWantsPlaying = true
-        audioSession.activate()
+        beginPlayback()
         load(index: currentIndex, autoplay: true, startAt: stash.time)
         saveQueueNow()
     }
