@@ -197,10 +197,10 @@ final class NavidromeImportCenter {
         }) { [weak self] saved in
             Task { @MainActor in
                 guard let self else { return }
-                if !saved { ui?.showToast("Couldn’t save pending imports on this device.") }
+                if !saved { self.ui?.showToast("Couldn’t save pending imports on this device.") }
                 if let baseline {
-                    writingBaselines.remove(baseline)
-                    if nextWaitingJob != nil { startRunnerIfNeeded() }
+                    self.writingBaselines.remove(baseline)
+                    if self.nextWaitingJob != nil { self.startRunnerIfNeeded() }
                 }
             }
         }
