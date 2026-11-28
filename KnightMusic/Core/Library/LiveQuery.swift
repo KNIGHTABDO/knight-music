@@ -28,6 +28,39 @@ final class LiveQuery<Value: Sendable & Equatable> {
         self.fetch = fetch
     }
 
+    @ObservationIgnored private var sharedTask: Task<Void, Never>?
+    @ObservationIgnored private var subscribers: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    /// A shared observation for views that can appear in multiple shelves at once.
+    func runWhileObserved() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                subscribers[id] = continuation
+                startSharedObservation()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                subscribers.removeValue(forKey: id)?.resume()
+                if subscribers.isEmpty { sharedTask?.cancel() }
+            }
+        }
+    }
+
+    private func startSharedObservation() {
+        guard sharedTask == nil, !subscribers.isEmpty else { return }
+        sharedTask = Task {
+            await run()
+            sharedTask = nil
+            if Task.isCancelled { startSharedObservation() }
+        }
+    }
+
     /// One-shot read of the current rows, for callers that act once instead of observing (CarPlay, intents).
     /// `value` alone is only current while something is running the query.
     func load() async -> Value {

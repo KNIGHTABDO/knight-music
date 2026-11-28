@@ -31,7 +31,6 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var ui = ui
-        let youTubeIndex = library.youTubeLibraryIndex()
 
         Group {
             if shouldShowLogin {
@@ -102,8 +101,6 @@ struct RootView: View {
             await actions.handle(request, app: app, ui: ui)
         }
         .tint(LookStore.shared.accent)
-        .environment(\.youTubeLibraryIndex, youTubeIndex.value)
-        .observing(youTubeIndex)
         .environment(ui)
         .environment(nav)
         .task(id: ui.toastID) {

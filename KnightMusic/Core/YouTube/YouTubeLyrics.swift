@@ -66,7 +66,8 @@ actor YouTubeLyrics {
             guard let m = re.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
                   let minutes = Double(ns.substring(with: m.range(at: 1))),
                   let seconds = Double(ns.substring(with: m.range(at: 2))) else { return nil }
-            return StructuredLyrics.Line(start: Int((minutes * 60 + seconds) * 1000), value: ns.substring(with: m.range(at: 3)))
+            guard let timestamp = Int(exactly: ((minutes * 60 + seconds) * 1000).rounded(.towardZero)) else { return nil }
+            return StructuredLyrics.Line(start: timestamp, value: ns.substring(with: m.range(at: 3)))
         }
     }
 }

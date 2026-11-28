@@ -28,6 +28,10 @@ struct LyricWord: Hashable, Sendable {
 
 /// Pure nonisolated binary search and timeline utilities for lyrics.
 enum LyricsTimeline {
+    nonisolated static func milliseconds(_ time: TimeInterval) -> Int? {
+        Int(exactly: (time * 1000).rounded(.towardZero))
+    }
+
     /// Binary search for the active line index given a playback time in ms and a sorted array of line start times in ms.
     /// - Returns: `nil` if the time is before the first timed line, or the index of the active line (last line index if after the end).
     nonisolated static func activeLineIndex(for timeMs: Int, in startTimes: [Int]) -> Int? {
@@ -59,7 +63,8 @@ enum LyricsTimeline {
         return lyrics.line.map { line in
             let start = line.start ?? lastStart
             lastStart = max(lastStart, start)
-            return max(lastStart, start) - effectiveOffsetMs
+            let (adjusted, overflow) = lastStart.subtractingReportingOverflow(effectiveOffsetMs)
+            return overflow ? (effectiveOffsetMs < 0 ? Int.max : Int.min) : adjusted
         }
     }
 

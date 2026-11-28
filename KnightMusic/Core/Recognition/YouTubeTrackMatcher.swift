@@ -3,7 +3,7 @@ import Foundation
 /// Finds a recognized song on YouTube Music. Only a result agreeing on both title and artist plays by itself;
 /// anything less is offered as a choice, because search happily ranks covers and unrelated songs first.
 enum YouTubeTrackMatcher {
-    enum Result {
+    enum Result: Sendable {
         case match(Song)
         case choices([YTSong])
     }
@@ -18,14 +18,18 @@ enum YouTubeTrackMatcher {
     }
 
     private static func matches(_ song: YTSong, title: String, leadArtist: String) -> Bool {
-        let wanted = normalized(ShazamService.baseTitle(title))
-        guard !wanted.isEmpty, normalized(ShazamService.baseTitle(song.title)) == wanted else { return false }
-        let artist = normalized(leadArtist)
-        guard !artist.isEmpty else { return false }
-        return song.artists.contains { candidate in
-            let name = normalized(candidate.name)
-            return !name.isEmpty && (name.contains(artist) || artist.contains(name))
-        }
+        sameTitle(song.title, title) && song.artists.contains { similarArtist($0.name, leadArtist) }
+    }
+
+    static func sameTitle(_ title: String, _ other: String) -> Bool {
+        let name = normalized(ShazamService.baseTitle(title))
+        return !name.isEmpty && name == normalized(ShazamService.baseTitle(other))
+    }
+
+    static func similarArtist(_ artist: String, _ other: String) -> Bool {
+        let name = normalized(artist)
+        let lead = normalized(other)
+        return !name.isEmpty && !lead.isEmpty && (name.contains(lead) || lead.contains(name))
     }
 
     /// "Beyoncé!" and "beyonce" are the same name; non-Latin letters are kept.

@@ -71,7 +71,15 @@ enum YouTubeParser {
 
     static func seconds(_ string: String?) -> Int? {
         guard let string, string.range(of: #"^\d+(:\d\d)+$"#, options: .regularExpression) != nil else { return nil }
-        return string.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+        var total = 0
+        for part in string.split(separator: ":") {
+            guard let component = Int(part) else { return nil }
+            let (minutes, multipliedOverflow) = total.multipliedReportingOverflow(by: 60)
+            let (next, addedOverflow) = minutes.addingReportingOverflow(component)
+            guard !multipliedOverflow, !addedOverflow else { return nil }
+            total = next
+        }
+        return total
     }
 
     static func year(_ string: String) -> Int? {
@@ -125,6 +133,8 @@ enum YouTubeParser {
 
         let watch = dig(r, "overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer",
                         "playNavigationEndpoint", "watchEndpoint")
+            ?? dig(r, "navigationEndpoint", "watchEndpoint")
+            ?? dig(columns.first ?? nil, "runs", 0, "navigationEndpoint", "watchEndpoint")
         if let videoId = (dig(r, "playlistItemData", "videoId") as? String) ?? (dig(watch, "videoId") as? String) {
             let videoType = dig(watch, "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType") as? String
             let artists = b.artists.isEmpty ? extras.prefix(1).map { YTArtistRef(name: $0, browseId: nil) } : b.artists
@@ -155,11 +165,18 @@ enum YouTubeParser {
         let subtitleRuns = runs(r["subtitle"])
         let subtitle = text(r["subtitle"])
         let b = byline(subtitleRuns)
-        if let videoId = dig(r, "navigationEndpoint", "watchEndpoint", "videoId") as? String {
-            return .song(YTSong(videoId: videoId, title: title, artists: b.artists, album: b.album?.0, albumId: b.album?.1,
-                                duration: b.duration, thumbnail: thumbnail(r), isVideo: true, year: b.year, track: nil))
+        let navigation = r["navigationEndpoint"] ?? titleRun["navigationEndpoint"]
+        if let watch = dig(navigation, "watchEndpoint"),
+           let videoId = dig(watch, "videoId") as? String {
+            let type = dig(watch, "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType") as? String
+            let artists = b.artists.isEmpty
+                ? b.extras.filter { !kindWords.contains($0) }.prefix(1).map { YTArtistRef(name: $0, browseId: nil) }
+                : b.artists
+            return .song(YTSong(videoId: videoId, title: title, artists: artists, album: b.album?.0, albumId: b.album?.1,
+                                duration: b.duration, thumbnail: thumbnail(r),
+                                isVideo: type.map { $0 != "MUSIC_VIDEO_TYPE_ATV" } ?? true, year: b.year, track: nil))
         }
-        let endpoint = dig(r, "navigationEndpoint", "browseEndpoint") as? JSON
+        let endpoint = dig(navigation, "browseEndpoint") as? JSON
         guard let id = endpoint?["browseId"] as? String else { return nil }
         let type = pageType(r) ?? pageType(titleRun) ?? ""
         switch type {
@@ -206,8 +223,55 @@ enum YouTubeParser {
 
     // MARK: Pages
 
-    static func search(_ root: JSON) -> [YTItem] {
-        items(in: findAll("musicShelfRenderer", in: root))
+    static func mixedSearch(_ root: JSON) -> YTSearchResults {
+        var result = YTSearchResults()
+        if let card = findAll("musicCardShelfRenderer", in: root["contents"]).first as? JSON {
+            result.topResult = searchCard(card)
+        }
+        let corrections = findAll("didYouMeanRenderer", in: root) + findAll("showingResultsForRenderer", in: root)
+        result.correction = corrections.lazy.compactMap {
+            (dig($0, "correctedQueryEndpoint", "searchEndpoint", "query") as? String)
+                ?? text(dig($0, "correctedQuery"))
+        }.first
+
+        var seen: [YTSearchCategory: Set<String>] = [:]
+        for item in items(in: root["contents"]) {
+            let category = YTSearchCategory(item: item)
+            guard seen[category, default: []].insert(item.id).inserted else { continue }
+            if !result.order.contains(category) { result.order.append(category) }
+            result.mixedItems[category, default: []].append(item)
+        }
+        return result
+    }
+
+    private static func searchCard(_ card: JSON) -> YTItem? {
+        let title = runs(card["title"]).first
+        var tile = card
+        if browseId(title) != nil {
+            tile["navigationEndpoint"] = title?["navigationEndpoint"]
+        } else {
+            tile["navigationEndpoint"] = card["onTap"] ?? card["navigationEndpoint"]
+                ?? dig(card, "thumbnailOverlay", "musicItemThumbnailOverlayRenderer", "content",
+                       "musicPlayButtonRenderer", "playNavigationEndpoint")
+        }
+        if let item = twoRowItem(tile) { return item }
+
+        // Some playlist cards expose their ID only in the menu's watch-playlist endpoint.
+        guard let title = text(card["title"]),
+              let id = findAll("watchPlaylistEndpoint", in: card["menu"]).lazy
+                .compactMap({ dig($0, "playlistId") as? String }).first else { return nil }
+        return .playlist(YTPlaylistItem(browseId: id, title: title, subtitle: text(card["subtitle"]),
+                                         thumbnail: thumbnail(card)))
+    }
+
+    static func searchPage(_ root: JSON, continuing: Bool) -> YTSearchPage {
+        if continuing {
+            let body = dig(root, "continuationContents", "musicShelfContinuation")
+                ?? root["onResponseReceivedActions"] ?? root["onResponseReceivedCommands"]
+            return YTSearchPage(items: items(in: body), continuation: continuation(in: body))
+        }
+        let shelves = findAll("musicShelfRenderer", in: root["contents"])
+        return YTSearchPage(items: items(in: shelves), continuation: continuation(in: shelves))
     }
 
     static func suggestions(_ root: JSON) -> [String] {
@@ -422,12 +486,23 @@ enum YouTubeParser {
             ))
         }
 
-        let token = continuation(in: root)
+        let section = findAll("sectionListRenderer", in: root["contents"]).first
+        let token = section.flatMap(discoverToken)
         return YTDiscoverFeed(chips: chips, shelves: shelves, continuation: token)
     }
 
+    private static func discoverToken(_ section: Any) -> String? {
+        if let token = continuation(in: dig(section, "continuations")) { return token }
+        let children = dig(section, "contents") as? [Any] ?? []
+        return children.reversed().lazy.compactMap { item in
+            dig(item, "continuationItemRenderer").flatMap { continuation(in: $0) }
+        }.first
+    }
+
     static func discoverContinuation(_ root: JSON) -> (shelves: [YTShelf], continuation: String?) {
-        let body = root["continuationContents"] ?? root["onResponseReceivedActions"]
+        let section = dig(root, "continuationContents", "sectionListContinuation")
+        let actions = root["onResponseReceivedActions"] ?? root["onResponseReceivedCommands"]
+        let body = section ?? actions
         var shelves: [YTShelf] = []
 
         for value in findAllInOrder("musicCarouselShelfRenderer", in: body) {
@@ -455,7 +530,13 @@ enum YouTubeParser {
             shelves.append(YTShelf(title: title, strapline: strapline, items: list, more: more, style: isSongColumns ? .songColumns : .carousel))
         }
 
-        return (shelves, continuation(in: body))
+        let actionItems = findAll("continuationItems", in: actions)
+        let token = section.flatMap(discoverToken) ?? actionItems.lazy.compactMap { batch in
+            (batch as? [Any])?.last.flatMap { item in
+                dig(item, "continuationItemRenderer").flatMap { continuation(in: $0) }
+            }
+        }.first
+        return (shelves, token)
     }
 
     static func moodAndGenres(_ root: JSON) -> [YTMoodGenreSection] {

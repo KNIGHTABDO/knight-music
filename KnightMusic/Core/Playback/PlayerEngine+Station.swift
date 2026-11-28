@@ -8,17 +8,31 @@ extension PlayerEngine {
     private static let stationLowWater = 3
 
     func startStation(from song: Song) async {
+        await startStation(from: song, playing: song)
+    }
+
+    func startYouTubeSearchRadio(from song: Song, libraryMatch: Song?) async {
+        await startStation(from: song, playing: preferredYouTubeSong(song, libraryMatch: libraryMatch))
+    }
+
+    private func startStation(from song: Song, playing first: Song) async {
         stationRefillTask?.cancel()
         stationRefillTask = nil
-        play([song], startAt: 0, shuffle: false)
+        play([first], startAt: 0, shuffle: false)
         stationSeed = song
-        let picks = await stationSongs(after: song, excluding: [song.id])
-        guard !Task.isCancelled, stationSeed?.id == song.id else { return }
-        if picks.isEmpty {
-            report("No similar songs found for \(song.title).")
-        } else {
-            enqueue(picks, next: false)
+        let entry = order.first?.id
+        let task = Task {
+            let picks = await stationSongs(after: song, excluding: [song.id, first.id])
+            guard !Task.isCancelled, stationSeed?.id == song.id, order.first?.id == entry else { return }
+            stationRefillTask = nil
+            if picks.isEmpty {
+                report("No similar songs found for \(song.title).")
+            } else {
+                enqueue(picks, next: false)
+            }
         }
+        stationRefillTask = task
+        await task.value
     }
 
     func endStation() {
@@ -33,7 +47,10 @@ extension PlayerEngine {
         stationRefillTask = Task { [weak self] in
             guard let self else { return }
             let known = Set(self.order.map(\.song.id))
-            let picks = await self.stationSongs(after: current, excluding: known)
+            let seed = self.stationSeed
+            let anchor = seed?.youTubeVideoId != nil && current.youTubeVideoId == nil ? seed ?? current : current
+            let excluded = seed.map { known.union([$0.id]) } ?? known
+            let picks = await self.stationSongs(after: anchor, excluding: excluded)
             guard !Task.isCancelled else { return }
             self.stationRefillTask = nil
             guard self.stationSeed != nil, !picks.isEmpty else { return }

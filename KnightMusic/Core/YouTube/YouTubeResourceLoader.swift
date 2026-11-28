@@ -21,6 +21,10 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
     private var length: Int64 = 0
     private var entityTag: String?
     private var delivered = false
+    private let timingLock = NSLock()
+    private var firstResponse: TimeInterval?
+
+    var firstMediaAt: TimeInterval? { timingLock.withLock { firstResponse } }
     private var progressiveRange: ClosedRange<Int64>?
 
     init(videoId: String, serverOnly: Bool) {
@@ -128,6 +132,9 @@ final class YouTubeResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
                     blocks.append(block)
                     let stop = min(limit, block.range.upperBound + 1)
                     let lo = Int(cursor - block.range.lowerBound)
+                    if !delivered {
+                        timingLock.withLock { firstResponse = ProcessInfo.processInfo.systemUptime }
+                    }
                     target.respond(with: block.data.subdata(in: lo ..< Int(stop - block.range.lowerBound)))
                     cursor = stop
                     delivered = true

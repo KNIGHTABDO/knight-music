@@ -19,6 +19,7 @@ struct MusicRecognitionSheet: View {
     @State private var isResolvingLocal = false
     @State private var youTube = YouTubeState.idle
     @State private var youTubeSearch: Task<Void, Never>?
+    @State private var queuedAction: RecognizedSongAction?
     @State private var pendingAction: RecognizedSongAction = .play
     @State private var didApplyInitialAction = false
 
@@ -31,6 +32,7 @@ struct MusicRecognitionSheet: View {
     private enum YouTubeState: Equatable {
         case idle
         case searching
+        case ready(Song)
         case choices([YTSong])
         case failed(String)
     }
@@ -89,11 +91,14 @@ struct MusicRecognitionSheet: View {
         .task(id: track?.id) {
             localMatch = nil
             youTubeSearch?.cancel()
+            youTubeSearch = nil
+            queuedAction = nil
             youTube = .idle
             pendingAction = .play
             isResolvingLocal = false
             guard let track else { return }
             isResolvingLocal = true
+            lookUpOnYouTube(track)
             let accountId = app.activeAccount?.id
             let match = await app.shazam.resolveLocalMatch(title: track.title, artist: track.artist)
             guard !Task.isCancelled, accountId == app.activeAccount?.id else { return }
@@ -285,7 +290,7 @@ struct MusicRecognitionSheet: View {
                     Label("More", systemImage: "ellipsis.circle")
                 }
                 .buttonStyle(.glass)
-                .disabled(isResolvingLocal || youTube == .searching)
+                .disabled(isResolvingLocal)
 
                 // Recognize another
                 if savedTrack == nil {
@@ -312,7 +317,7 @@ struct MusicRecognitionSheet: View {
 
     @ViewBuilder
     private func youTubeSection(track: RecognizedTrack) -> some View {
-        if case .choices(let songs) = youTube {
+        if case .choices(let songs) = youTube, !songs.isEmpty {
             Text("Which one is it?")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.secondaryLabel)
@@ -344,7 +349,7 @@ struct MusicRecognitionSheet: View {
             .buttonStyle(.glassProminent)
             .disabled(isSearching)
 
-            if case .failed(let message) = youTube {
+            if let message = youTubeMessage {
                 Text(message)
                     .font(.kmRowSubtitle)
                     .foregroundStyle(Theme.secondaryLabel)
@@ -388,29 +393,52 @@ struct MusicRecognitionSheet: View {
         }
     }
 
+    private var youTubeMessage: String? {
+        switch youTube {
+        case .failed(let message): message
+        case .choices(let songs) where songs.isEmpty: "This song isn’t on YouTube Music."
+        default: nil
+        }
+    }
+
     private func perform(_ action: RecognizedSongAction, track: RecognizedTrack) {
         pendingAction = action
         if let localMatch {
             complete(action, song: localMatch)
-            return
+        } else if case .ready(let song) = youTube {
+            complete(action, song: song)
+        } else if case .choices(let songs) = youTube, !songs.isEmpty {
+            queuedAction = nil
+        } else {
+            queuedAction = action
+            lookUpOnYouTube(track)
         }
-        youTubeSearch?.cancel()
+    }
+
+    private func lookUpOnYouTube(_ track: RecognizedTrack) {
+        guard youTubeSearch == nil else { return }
         youTube = .searching
         let accountId = app.activeAccount?.id
         youTubeSearch = Task {
+            defer {
+                if !Task.isCancelled { youTubeSearch = nil }
+            }
             do {
                 let result = try await YouTubeTrackMatcher.lookup(title: track.title, artist: track.artist)
-                guard !Task.isCancelled, app.activeAccount?.id == accountId else { return }
+                guard !Task.isCancelled, app.activeAccount?.id == accountId, self.track?.id == track.id else { return }
                 switch result {
                 case .match(let song):
-                    complete(action, song: song)
+                    youTube = .ready(song)
+                    if let action = queuedAction { complete(action, song: localMatch ?? song) }
                 case .choices(let songs):
-                    youTube = songs.isEmpty ? .failed("This song isn't on YouTube Music.") : .choices(songs)
+                    youTube = .choices(songs)
                 }
+                queuedAction = nil
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, app.activeAccount?.id == accountId, self.track?.id == track.id else { return }
                 Log.app.error("YouTube lookup for recognized song failed: \(error.localizedDescription)")
-                youTube = .failed("Couldn't reach YouTube Music. Tap to try again.")
+                youTube = .failed("Couldn’t reach YouTube Music. Tap to try again.")
+                queuedAction = nil
             }
         }
     }

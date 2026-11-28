@@ -6,6 +6,7 @@ final class RemoteCommands {
     private weak var engine: PlayerEngine?
     private var targets: [(MPRemoteCommand, Any)] = []
     private var seekTask: Task<Void, Never>?
+    private var seekGeneration = 0
 
     init(engine: PlayerEngine) {
         self.engine = engine
@@ -17,12 +18,10 @@ final class RemoteCommands {
         command.isEnabled = true
         let token = command.addTarget { [weak self] event in
             // A Streamora movie owns the lock screen and headset buttons while it has focus (see DuetMedia).
-            guard !DuetMedia.movieHasFocus else { return .commandFailed }
-            Task { @MainActor in
+            DuetMedia.routeRemoteCommand(movie: false) {
                 guard let engine = self?.engine else { return }
                 handler(engine, event)
             }
-            return .success
         }
         targets.append((command, token))
     }
@@ -65,6 +64,7 @@ final class RemoteCommands {
     }
 
     func cancelSeeking() {
+        seekGeneration &+= 1
         seekTask?.cancel()
         seekTask = nil
     }
@@ -74,15 +74,16 @@ final class RemoteCommands {
         switch seekEvent.type {
         case .beginSeeking:
             cancelSeeking()
+            let generation = seekGeneration
             seekTask = Task { @MainActor [weak self, weak engine] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(350))
-                    guard !Task.isCancelled, let engine else { break }
+                    guard !Task.isCancelled, !DuetMedia.movieHasFocus, let engine else { break }
                     let maxTime = max(0, engine.duration - 1)
                     let newTime = min(max(engine.currentTime + delta, 0), maxTime)
                     engine.seek(to: newTime)
                 }
-                self?.seekTask = nil
+                if let self, seekGeneration == generation { seekTask = nil }
             }
         case .endSeeking:
             cancelSeeking()

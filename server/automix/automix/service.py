@@ -17,6 +17,7 @@ import time
 import traceback
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import planner, playlists, recognize, showcase, songs
@@ -144,6 +145,16 @@ class Worker(threading.Thread):
             return track_id
 
     def run(self):
+        try:
+            os.nice(10)
+        except (AttributeError, OSError) as error:
+            log.warning("could not lower analysis worker priority: %s", error)
+        try:
+            import torch
+
+            torch.set_num_threads(int(os.environ.get("AUTOMIX_THREADS", "3")))
+        except ImportError:
+            pass
         from .analyze import analyze
         while True:
             track_id = self.next_job()
@@ -190,32 +201,42 @@ class Auth:
     """Accepts exactly the credentials Navidrome accepts (token or password), cached for 30 minutes."""
 
     def __init__(self):
-        self.ok: dict[tuple, float] = {}
+        self.ok: OrderedDict[str, OrderedDict[tuple, float]] = OrderedDict()
         self.lock = threading.Lock()
 
-    def check(self, query: dict[str, str]) -> bool:
+    def check(self, query: dict[str, str], timeout: float = 10, raise_unavailable: bool = False) -> bool:
         user = query.get("u")
         if not user:
             return False
-        key = (user, query.get("t"), query.get("s"), query.get("p"))
+        key = (query.get("t"), query.get("s"), query.get("p"))
         with self.lock:
-            if self.ok.get(key, 0) > time.time():
+            credentials = self.ok.get(user)
+            if credentials is not None and credentials.get(key, 0) > time.monotonic():
+                credentials.move_to_end(key)
+                self.ok.move_to_end(user)
                 return True
         params = {k: v for k, v in query.items() if k in ("u", "t", "s", "p")}
         params.update({"v": "1.16.1", "c": "automix", "f": "json"})
         try:
             with urllib.request.urlopen(f"{NAVIDROME_URL}/rest/ping.view?{urllib.parse.urlencode(params)}",
-                                        timeout=10) as resp:
+                                        timeout=timeout) as resp:
                 body = json.load(resp)
             good = body.get("subsonic-response", {}).get("status") == "ok"
-        except Exception:
+        except Exception as error:
+            log.warning("Navidrome authentication check failed: %s", type(error).__name__)
+            if raise_unavailable:
+                raise
             good = False
         if good:
-            now = time.time()
             with self.lock:
-                for stale in [k for k, expiry in self.ok.items() if expiry <= now]:
-                    del self.ok[stale]
-                self.ok[key] = now + 1800
+                credentials = self.ok.setdefault(user, OrderedDict())
+                credentials[key] = time.monotonic() + 1800
+                credentials.move_to_end(key)
+                if len(credentials) > 16:
+                    credentials.popitem(last=False)
+                self.ok.move_to_end(user)
+                if len(self.ok) > 256:
+                    self.ok.popitem(last=False)
         return good
 
 
@@ -240,9 +261,15 @@ def batch_token() -> str | None:
 def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
     class Handler(BaseHTTPRequestHandler):
         server_version = "KnightAutoMix/1"
+        protocol_version = "HTTP/1.1"
+        timeout = 30
 
         def log_message(self, fmt, *args):
-            log.debug("%s %s", self.address_string(), fmt % args)
+            # BaseHTTPRequestHandler includes the raw credential-bearing request line in logs.
+            path = (getattr(self, "path", "") or "").partition("?")[0]
+            if path.startswith("/automix/v1/batch/"):
+                path = "/automix/v1/batch"
+            log.debug("%s %s %s", self.address_string(), getattr(self, "command", None), path)
 
         def _send(self, code: int, payload: dict):
             body = json.dumps(payload, separators=(",", ":")).encode()
@@ -250,8 +277,14 @@ def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
 
         def _plan(self, a_id: str, b_id: str) -> dict:
             a, b = store.get(a_id), store.get(b_id)
@@ -490,9 +523,61 @@ def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
             log.info("song %s retagged %s, rescanned=%s", song_id, sorted(body), rescanned)
             return self._send(200, {"ok": True, "rescanned": rescanned})
 
+        def do_HEAD(self):
+            if urllib.parse.urlparse(self.path).path.rstrip("/") == "/automix/v1/recognize":
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "not found"})
+
+        def _recognize(self, query: dict[str, str]):
+            deadline = time.monotonic() + recognize.TIMEOUT_SECONDS
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if not 0 < length <= recognize.MAX_CLIP_BYTES:
+                self.close_connection = True
+                return self._send(413, {"error": "clip must be 1 byte to 2 MB"})
+            try:
+                authorized = auth.check(query, timeout=1.5, raise_unavailable=True)
+            except Exception:
+                self.close_connection = True
+                return self._send(503, {"error": "could not reach Navidrome to check credentials"})
+            if not authorized:
+                self.close_connection = True
+                return self._send(401, {"error": "invalid credentials"})
+            clip = bytearray()
+            upload_deadline = min(deadline, time.monotonic() + 3)
+            try:
+                while len(clip) < length:
+                    remaining = upload_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    self.connection.settimeout(remaining)
+                    chunk = self.rfile.read1(length - len(clip))
+                    if not chunk:
+                        break
+                    clip.extend(chunk)
+            except (TimeoutError, ConnectionError):
+                self.close_connection = True
+                return self._send(408, {"error": "audio upload timed out"})
+            finally:
+                self.connection.settimeout(self.timeout)
+            if len(clip) != length or clip[:4] != b"RIFF":
+                self.close_connection = True
+                return self._send(400, {"error": "clip must be a complete WAV file"})
+            try:
+                return self._send(200, recognize.recognize(bytes(clip), deadline))
+            except recognize.RecognitionFailed as error:
+                log.warning("recognition failed: %s", error)
+                return self._send(502, {"error": str(error)})
+
         def do_POST(self):
             url = urllib.parse.urlparse(self.path)
             query = dict(urllib.parse.parse_qsl(url.query))
+            if url.path.rstrip("/") == "/automix/v1/recognize":
+                return self._recognize(query)
+            # Legacy POST handlers can reject requests before consuming the body.
+            self.close_connection = True
             if url.path.startswith("/automix/v1/batch/"):
                 job = self._batch(url.path.rstrip("/"))
                 if not job or job[0] != "result" or job[1] not in worker.meta:
@@ -533,23 +618,6 @@ def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
                 return self._song_post(url.path.rstrip("/"), query)
             if url.path.startswith("/automix/v1/playlists/"):
                 return self._playlist_post(url.path.rstrip("/"), query)
-            if url.path.rstrip("/") == "/automix/v1/recognize":
-                if not auth.check(query):
-                    return self._send(401, {"error": "invalid credentials"})
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    length = 0
-                if not 0 < length <= recognize.MAX_CLIP_BYTES:
-                    return self._send(413, {"error": "clip must be 1 byte to 2 MB"})
-                clip = self.rfile.read(length)
-                if clip[:4] != b"RIFF":
-                    return self._send(400, {"error": "clip must be a WAV file"})
-                try:
-                    return self._send(200, recognize.recognize(clip))
-                except recognize.RecognitionFailed as error:
-                    log.warning("recognition failed: %s", error)
-                    return self._send(502, {"error": str(error)})
             if url.path.rstrip("/") != "/automix/v1/plans":
                 return self._send(404, {"error": "not found"})
             if not auth.check(query):
@@ -569,11 +637,6 @@ def make_handler(store: Store, worker: Worker, auth: Auth, yt: YouTube):
 
 def main():
     logging.basicConfig(level=os.environ.get("AUTOMIX_LOG", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
-    try:
-        import torch
-        torch.set_num_threads(int(os.environ.get("AUTOMIX_THREADS", "3")))
-    except ImportError:
-        pass
     store = Store(os.path.join(DATA_DIR, "analysis.db"))
     worker = Worker(store)
     worker.rescan()

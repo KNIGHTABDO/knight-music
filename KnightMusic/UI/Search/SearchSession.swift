@@ -9,11 +9,6 @@ final class SearchSession {
         let account: Int?
     }
 
-    private struct SearchKey: Hashable {
-        let query: Query
-        let scope: SearchView.SearchScope
-    }
-
     enum Results {
         case library(SearchResults)
         case youTube(YTSearchResults, notice: String?)
@@ -25,7 +20,6 @@ final class SearchSession {
     }
 
     private struct CacheEntry {
-        let key: SearchKey
         let snapshot: Snapshot
         let expires: ContinuousClock.Instant
     }
@@ -70,26 +64,31 @@ final class SearchSession {
     func search(_ query: Query, library: LibraryRepository) async {
         guard !Task.isCancelled else { return }
         sourceChanged(to: query.source)
-        generation &+= 1
-        let generation = self.generation
         failure = nil
         guard !query.text.isEmpty else { return }
+        if let snapshot = displayed[.youTube], case .youTube(var results, let notice) = snapshot.results,
+           !results.pending.isEmpty {
+            results.pending.removeAll()
+            displayed[.youTube] = Snapshot(query: snapshot.query, results: .youTube(results, notice: notice))
+        }
+        generation &+= 1
+        let generation = self.generation
 
-        let key = SearchKey(query: query, scope: scope(for: query.source))
-        let now = ContinuousClock.now
-        cache.removeAll { $0.expires <= now }
-        // Both providers return every scope in a single result.
-        if let index = cache.firstIndex(where: { $0.key == key })
-            ?? cache.firstIndex(where: { $0.key.query == query }) {
+        cache.removeAll { $0.expires <= ContinuousClock.now }
+        if let index = cache.firstIndex(where: { $0.snapshot.query == query }) {
             let entry = cache.remove(at: index)
-            cache.append(CacheEntry(key: key, snapshot: entry.snapshot, expires: entry.expires))
+            cache.append(entry)
             displayed[query.source] = entry.snapshot
+            if case .youTube(let results, _) = entry.snapshot.results {
+                let missing = YTSearchCategory.allCases.filter { !results.completed.contains($0) && results.errors[$0] == nil }
+                await fillCategories(missing, query: query, generation: generation)
+            }
             return
         }
 
-        let results: Results
         do {
             try await Task.sleep(for: .milliseconds(350))
+            let results: Results
             switch query.source {
             case .library:
                 if let database = library.database {
@@ -103,19 +102,91 @@ final class SearchSession {
             case .youTube:
                 let config = await YouTubeConfigStore.shared.current()
                 try Task.checkCancellation()
-                let matches = try await YouTubeMusic.shared.search(query.text)
-                results = .youTube(matches, notice: config.message)
+                results = .youTube(try await YouTubeMusic.shared.search(query.text), notice: config.message)
+            }
+            guard !Task.isCancelled, generation == self.generation else { return }
+            store(Snapshot(query: query, results: results))
+            if query.source == .youTube {
+                await fillCategories(YTSearchCategory.allCases, query: query, generation: generation)
             }
         } catch {
             guard !Task.isCancelled, generation == self.generation else { return }
-            Log.api.warning("Search failed for \\(query.source.rawValue): \\(error.localizedDescription)")
+            Log.api.warning("Search failed for \(query.source.rawValue): \(error.localizedDescription)")
             failure = (query, error.localizedDescription)
-            return
         }
-        guard !Task.isCancelled, generation == self.generation else { return }
-        let snapshot = Snapshot(query: query, results: results)
-        displayed[query.source] = snapshot
-        cache.append(CacheEntry(key: key, snapshot: snapshot, expires: ContinuousClock.now + .seconds(600)))
+    }
+
+    func loadCategory(_ category: YTSearchCategory, query: Query) async {
+        let generation = self.generation
+        guard let snapshot = displayed[.youTube], snapshot.query == query,
+              case .youTube(let results, _) = snapshot.results, !results.pending.contains(category) else { return }
+        let token = results.completed.contains(category) ? results.pages[category]?.continuation : nil
+        if results.completed.contains(category), token == nil { return }
+        update(query, generation: generation) {
+            $0.pending.insert(category)
+            $0.errors[category] = nil
+        }
+        defer { update(query, generation: generation) { $0.pending.remove(category) } }
+        let page = await Self.fetch(category, text: query.text, token: token)
+        guard !Task.isCancelled else { return }
+        publish(page, category: category, query: query, token: token, generation: generation)
+    }
+
+    private func fillCategories(_ categories: [YTSearchCategory], query: Query, generation: Int) async {
+        guard !categories.isEmpty else { return }
+        update(query, generation: generation) { $0.pending.formUnion(categories) }
+        defer { update(query, generation: generation) { $0.pending.subtract(categories) } }
+        await withTaskGroup(of: (YTSearchCategory, Result<YTSearchPage, Error>).self) { group in
+            for category in categories {
+                group.addTask { (category, await Self.fetch(category, text: query.text)) }
+            }
+            for await (category, page) in group {
+                guard !Task.isCancelled, generation == self.generation else { break }
+                publish(page, category: category, query: query, token: nil, generation: generation)
+            }
+        }
+    }
+
+    private nonisolated static func fetch(_ category: YTSearchCategory, text: String,
+                                          token: String? = nil) async -> Result<YTSearchPage, Error> {
+        do {
+            return .success(try await YouTubeMusic.shared.searchCategory(category, query: text, continuation: token))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func publish(_ result: Result<YTSearchPage, Error>, category: YTSearchCategory,
+                         query: Query, token: String?, generation: Int) {
+        update(query, generation: generation) {
+            $0.pending.remove(category)
+            switch result {
+            case .success(let page):
+                $0.apply(page, to: category, after: token)
+            case .failure(let error):
+                Log.api.warning("YouTube search \(category.rawValue) failed: \(error.localizedDescription)")
+                $0.errors[category] = error.localizedDescription
+            }
+        }
+    }
+
+    private func update(_ query: Query, generation: Int, changes: (inout YTSearchResults) -> Void) {
+        guard generation == self.generation, let snapshot = displayed[.youTube], snapshot.query == query,
+              case .youTube(var results, let notice) = snapshot.results else { return }
+        changes(&results)
+        displayed[.youTube] = Snapshot(query: query, results: .youTube(results, notice: notice))
+        results.pending.removeAll()
+        storeInCache(Snapshot(query: query, results: .youTube(results, notice: notice)))
+    }
+
+    private func store(_ snapshot: Snapshot) {
+        displayed[snapshot.query.source] = snapshot
+        storeInCache(snapshot)
+    }
+
+    private func storeInCache(_ snapshot: Snapshot) {
+        cache.removeAll { $0.snapshot.query == snapshot.query }
+        cache.append(CacheEntry(snapshot: snapshot, expires: ContinuousClock.now + .seconds(600)))
         if cache.count > 30 { cache.removeFirst() }
     }
 }

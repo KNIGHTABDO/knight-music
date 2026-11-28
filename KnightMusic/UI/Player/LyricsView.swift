@@ -91,8 +91,9 @@ struct LyricsView: View {
         }
         let effectiveOffsetMs = offsetStore.effectiveOffset(serverOffset: selected.offset, songId: song.id)
         startTimes = LyricsTimeline.lineStartTimes(for: selected, effectiveOffsetMs: effectiveOffsetMs)
-        let currentPlaybackMs = Int(player.currentTime * 1000)
-        let newIndex = LyricsTimeline.activeLineIndex(for: currentPlaybackMs, in: startTimes)
+        let newIndex = LyricsTimeline.milliseconds(player.currentTime).flatMap {
+            LyricsTimeline.activeLineIndex(for: $0, in: startTimes)
+        }
         if activeIndex != newIndex {
             activeIndex = newIndex
         }
@@ -285,10 +286,10 @@ struct LyricsView: View {
         if isSyncMode {
             // Tap-to-sync: in sync mode, tapping a lyric line (instead of seeking) sets the offset so that line becomes current NOW:
             // userOffset = line.start - currentPlaybackMs - serverOffset; then exit sync mode with a success haptic and toast-like inline label "Synced".
-            guard let start = line.start else { return }
-            let currentPlaybackMs = Int(player.currentTime * 1000)
-            let serverOffset = lyrics.offset ?? 0
-            let newOffset = start - currentPlaybackMs - serverOffset
+            guard let start = line.start, let currentPlaybackMs = LyricsTimeline.milliseconds(player.currentTime) else { return }
+            let (difference, overflow) = start.subtractingReportingOverflow(currentPlaybackMs)
+            let (newOffset, offsetOverflow) = difference.subtractingReportingOverflow(lyrics.offset ?? 0)
+            guard !overflow, !offsetOverflow else { return }
             offsetStore.setOffset(newOffset, for: song.id)
             recomputeTimeline()
             Haptics.success()
@@ -312,7 +313,7 @@ struct LyricsView: View {
             // Outside sync mode, tapping a line still seeks as today
             guard let start = line.start else { return }
             let effectiveOffsetMs = offsetStore.effectiveOffset(serverOffset: lyrics.offset, songId: song.id)
-            let seekSec = max(0, Double(start - effectiveOffsetMs) / 1000.0)
+            let seekSec = max(0, (Double(start) - Double(effectiveOffsetMs)) / 1000.0)
             Haptics.impact(.light)
             player.seek(to: seekSec)
         }
@@ -509,7 +510,9 @@ struct LyricsView: View {
         if index + 1 < identifiedLines.count, let next = identifiedLines[index + 1].start {
             return next
         }
-        return (identifiedLines[index].words.last?.start ?? identifiedLines[index].start ?? 0) + 1500
+        let start = identifiedLines[index].words.last?.start ?? identifiedLines[index].start ?? 0
+        let (end, overflow) = start.addingReportingOverflow(1500)
+        return overflow ? Int.max : end
     }
 
     private func pauseAutoScroll(proxy: ScrollViewProxy) {
@@ -558,8 +561,9 @@ private struct LyricsTimeTracker: View {
             }
             return
         }
-        let currentPlaybackMs = Int(currentTime * 1000)
-        let newIndex = LyricsTimeline.activeLineIndex(for: currentPlaybackMs, in: startTimes)
+        let newIndex = LyricsTimeline.milliseconds(currentTime).flatMap {
+            LyricsTimeline.activeLineIndex(for: $0, in: startTimes)
+        }
         if activeIndex != newIndex {
             activeIndex = newIndex
         }
@@ -582,11 +586,13 @@ private struct KaraokeLineText: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { context in
             let elapsed = player.isPlaying ? min(max(context.date.timeIntervalSince(anchorDate), 0), 0.5) : 0
-            let nowRawMs = Int((anchorTime + elapsed) * 1000) + offsetMs
+            let nowRawMs = LyricsTimeline.milliseconds(anchorTime + elapsed).map { Double($0) + Double(offsetMs) }
             words.indices.reduce(Text(verbatim: "")) { text, i in
                 let start = words[i].start
                 let end = i + 1 < words.count ? words[i + 1].start : lineEndMs
-                let progress = min(max(Double(nowRawMs - start) / Double(max(end - start, 1)), 0), 1)
+                let progress = nowRawMs.map {
+                    min(max(($0 - Double(start)) / max(Double(end) - Double(start), 1), 0), 1)
+                } ?? 0
                 return text + Text(verbatim: words[i].text)
                     .foregroundStyle(Color.white.opacity(0.4).mix(with: highlight, by: progress))
             }

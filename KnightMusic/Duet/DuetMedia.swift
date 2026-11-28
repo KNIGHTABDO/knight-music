@@ -9,8 +9,30 @@ import UIKit
 final class DuetMedia {
     static let shared = DuetMedia()
 
-    /// Read from remote-command handlers on any thread, written on the main actor only.
-    nonisolated(unsafe) static var movieHasFocus = false
+    static var movieHasFocus = false
+
+    nonisolated static func routeRemoteCommand(
+        movie: Bool, action: @escaping @MainActor () -> Void
+    ) -> MPRemoteCommandHandlerStatus {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { enqueueRemoteCommand(movie: movie, action: action) }
+        }
+        return DispatchQueue.main.sync {
+            MainActor.assumeIsolated { enqueueRemoteCommand(movie: movie, action: action) }
+        }
+    }
+
+    private static func enqueueRemoteCommand(
+        movie: Bool, action: @escaping @MainActor () -> Void
+    ) -> MPRemoteCommandHandlerStatus {
+        guard movieHasFocus == movie else { return .commandFailed }
+        // MediaPlayer must receive the routing status before an action refreshes its commands.
+        Task { @MainActor in
+            guard movieHasFocus == movie else { return }
+            action()
+        }
+        return .success
+    }
 
     enum Source: Hashable { case engine, classic, web }
 

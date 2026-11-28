@@ -95,6 +95,17 @@ actor YouTubeMusic {
         lastGoodClient = UserDefaults.standard.string(forKey: Self.lastGoodClientKey)
     }
 
+    private var didScheduleWarmUp = false
+
+    func scheduleWarmUp() {
+        guard !didScheduleWarmUp else { return }
+        didScheduleWarmUp = true
+        Task(priority: .utility) {
+            try? await Task.sleep(for: .seconds(3))
+            await warmUp()
+        }
+    }
+
     /// Start the visitor session before the first YouTube song is played, so that play is one API call.
     func warmUp() async {
         let config = await store.current()
@@ -131,49 +142,20 @@ actor YouTubeMusic {
     // MARK: Catalog
 
     func search(_ query: String) async throws -> YTSearchResults {
-        let params = await store.current().searchParams
-        async let songs = searchItems(query, params: params["songs"])
-        async let videos = searchItems(query, params: params["videos"])
-        async let albums = searchItems(query, params: params["albums"])
-        async let artists = searchItems(query, params: params["artists"])
-        async let playlists = searchItems(query, params: params["playlists"])
-        let all = await [songs, videos, albums, artists, playlists]
-        try Task.checkCancellation()
-        if all.allSatisfy({ $0 == nil }) {
-            // Every filtered search failed: report the first real error.
-            _ = try await call("search", ["query": query])
-        }
-        var results = YTSearchResults()
-        results.songs = (all[0] ?? []).compactMap { if case .song(var s) = $0 { s.isVideo = false; return s } else { return nil } }
-        results.videos = (all[1] ?? []).compactMap { if case .song(var s) = $0 { s.isVideo = true; return s } else { return nil } }
-        results.albums = (all[2] ?? []).compactMap { if case .album(let a) = $0 { return a } else { return nil } }
-        results.artists = (all[3] ?? []).compactMap { if case .artist(let a) = $0 { return a } else { return nil } }
-        results.playlists = (all[4] ?? []).compactMap { if case .playlist(let p) = $0 { return p } else { return nil } }
-        return results
+        YouTubeParser.mixedSearch(try await call("search", ["query": query]))
     }
 
-    /// Songs only, for lookups that don't need the other four searches `search` runs.
+    func searchCategory(_ category: YTSearchCategory, query: String, continuation: String? = nil) async throws -> YTSearchPage {
+        let config = await store.current()
+        if config.disabled { throw YouTubeError.disabled(config.message) }
+        guard let params = config.searchParams[category.rawValue] else { throw YouTubeError.invalidResponse }
+        let response = try await call("search", ["query": query, "params": params], continuation: continuation)
+        return YouTubeParser.searchPage(response, continuing: continuation != nil)
+    }
+
     func searchSongs(_ query: String) async throws -> [YTSong] {
-        let params = await store.current().searchParams
-        guard let items = await searchItems(query, params: params["songs"]) else {
-            // The filtered search failed: report the real error.
-            _ = try await call("search", ["query": query])
-            return []
-        }
-        return items.compactMap { if case .song(var s) = $0 { s.isVideo = false; return s } else { return nil } }
-    }
-
-    private func searchItems(_ query: String, params: String?) async -> [YTItem]? {
-        var body: JSON = ["query": query]
-        if let params { body["params"] = params }
-        do {
-            return YouTubeParser.search(try await call("search", body))
-        } catch {
-            if !Task.isCancelled {
-                Log.api.warning("YouTube search (\(params ?? "all")) failed: \(error.localizedDescription)")
-            }
-            return nil
-        }
+        let page = try await searchCategory(.songs, query: query)
+        return page.items.compactMap { if case .song(let song) = $0 { return song }; return nil }
     }
 
     func suggestions(_ query: String) async throws -> [String] {
@@ -204,18 +186,16 @@ actor YouTubeMusic {
 
     func playlist(_ browseId: String) async throws -> YTPlaylistPage {
         let id = browseId.hasPrefix("VL") || browseId.hasPrefix("MPRE") || browseId.hasPrefix("FE") ? browseId : "VL" + browseId
-        guard var page = YouTubeParser.playlist(try await browse(id), browseId: browseId) else {
+        guard let page = YouTubeParser.playlist(try await browse(id), browseId: browseId) else {
             throw YouTubeError.invalidResponse
         }
-        // Long playlists come in pages of 100; read up to 1,000 songs.
-        var rounds = 0
-        while let token = page.continuation, rounds < 9 {
-            rounds += 1
-            let next = YouTubeParser.continuationSongs(try await call("browse", ["continuation": token]))
-            page.songs += next.songs
-            page.continuation = next.songs.isEmpty ? nil : next.continuation
-        }
         return page
+    }
+
+    func continuePlaylist(token: String) async throws -> (songs: [YTSong], continuation: String?) {
+        YouTubeParser.continuationSongs(
+            try await call("browse", ["continuation": token], continuation: token)
+        )
     }
 
     func grid(_ target: YTBrowseTarget) async throws -> YTBrowseGrid {
@@ -258,7 +238,7 @@ actor YouTubeMusic {
     }
 
     func continueHome(token: String) async throws -> (shelves: [YTShelf], continuation: String?) {
-        let root = try await call("browse", ["continuation": token])
+        let root = try await call("browse", ["continuation": token], continuation: token)
         return YouTubeParser.discoverContinuation(root)
     }
 
@@ -322,7 +302,7 @@ actor YouTubeMusic {
         return try await call("browse", body)
     }
 
-    private func call(_ endpoint: String, _ body: JSON) async throws -> JSON {
+    private func call(_ endpoint: String, _ body: JSON, continuation: String? = nil) async throws -> JSON {
         let config = await store.current()
         if config.disabled { throw YouTubeError.disabled(config.message) }
         let client = config.music
@@ -330,21 +310,30 @@ actor YouTubeMusic {
         var payload = body
         payload["context"] = client.context(visitorData: visitor)
         do {
-            return try await post(endpoint, payload, client: client, visitor: visitor)
+            return try await post(endpoint, payload, client: client, visitor: visitor, continuation: continuation)
         } catch YouTubeError.http(let code) where code == 400 || code == 403 {
             // Usually an outdated client version: pick up a fix and try once more.
             guard await store.refreshAfterFailure() else { throw YouTubeError.http(code) }
             let fresh = await store.config.music
             payload["context"] = fresh.context(visitorData: visitor)
-            return try await post(endpoint, payload, client: fresh, visitor: visitor)
+            return try await post(endpoint, payload, client: fresh, visitor: visitor, continuation: continuation)
         }
     }
 
     private func post(_ endpoint: String, _ payload: JSON, client: YouTubeClientProfile, visitor: String?,
-                      timeout: TimeInterval = 20) async throws -> JSON {
-        guard let url = URL(string: "https://\(client.host)/youtubei/v1/\(endpoint)?prettyPrint=false") else {
-            throw YouTubeError.invalidResponse
+                      timeout: TimeInterval = 20, continuation: String? = nil) async throws -> JSON {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = client.host
+        components.path = "/youtubei/v1/" + endpoint
+        components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
+        if let continuation {
+            let token = continuation.removingPercentEncoding ?? continuation
+            components.queryItems?.append(URLQueryItem(name: "ctoken", value: token))
+            components.queryItems?.append(URLQueryItem(name: "continuation", value: token))
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
+        guard let url = components.url else { throw YouTubeError.invalidResponse }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)

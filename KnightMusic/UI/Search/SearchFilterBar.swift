@@ -22,7 +22,7 @@ struct SearchFilterBar: View {
             if showsScopes {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(SearchView.SearchScope.allCases) { item in
+                        ForEach(SearchView.SearchScope.allCases.filter { source == .youTube || $0 != .videos }) { item in
                             chip(item)
                         }
                     }

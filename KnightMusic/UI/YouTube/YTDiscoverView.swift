@@ -17,11 +17,26 @@ struct YTDiscoverView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var scope: Scope = .forYou
-    @State private var feed: YTDiscoverFeed?
+    private struct FeedKey: Hashable {
+        let scope: Scope
+        let chip: YTBrowseTarget?
+    }
+
+    private struct PageRequest: Hashable {
+        let feed: FeedKey
+        let generation: UUID
+        let token: String
+    }
+
+    @State private var feeds: [FeedKey: YTDiscoverFeed] = [:]
+    @State private var generation = UUID()
+    @State private var activePage: PageRequest?
+    @State private var pageError: String?
+    private var feedKey: FeedKey { FeedKey(scope: scope, chip: selectedChip?.target) }
+    private var feed: YTDiscoverFeed? { feeds[feedKey] }
     @State private var moodSections: [YTMoodGenreSection]?
     @State private var selectedChip: YTFeedChip?
     @State private var isLoading = false
-    @State private var isLoadingMore = false
     @State private var errorMessage: String?
 
     @Namespace private var scopeChipSpace
@@ -31,13 +46,13 @@ struct YTDiscoverView: View {
             VStack(alignment: .leading, spacing: 20) {
                 scopeBar
 
-                if scope == .forYou, let chips = feed?.chips, !chips.isEmpty {
+                if scope == .forYou, let chips = feeds[FeedKey(scope: .forYou, chip: nil)]?.chips ?? feed?.chips, !chips.isEmpty {
                     dynamicMoodChips(chips)
                 }
 
-                if isLoading && feed == nil && moodSections == nil {
+                if isLoading && feed == nil && (scope != .moods || moodSections == nil) {
                     loadingSkeletons
-                } else if let errorMessage, feed == nil && moodSections == nil {
+                } else if let errorMessage, feed == nil && (scope != .moods || moodSections == nil) {
                     EmptyStateView(
                         title: "Couldn't Load",
                         systemImage: "exclamationmark.triangle",
@@ -75,7 +90,7 @@ struct YTDiscoverView: View {
         .refreshable {
             await load(force: true)
         }
-        .task(id: "\(scope.rawValue):\(selectedChip?.id ?? "")") {
+        .task(id: feedKey) {
             await load(force: false)
         }
     }
@@ -165,23 +180,30 @@ struct YTDiscoverView: View {
     @ViewBuilder
     private func shelvesContent(_ feed: YTDiscoverFeed) -> some View {
         LazyVStack(alignment: .leading, spacing: 28) {
-            ForEach(Array(feed.shelves.enumerated()), id: \.element.id) { index, shelf in
+            ForEach(feed.shelves) { shelf in
                 YTShelfItemDispatcher(shelf: shelf)
-                    .onAppear {
-                        if index >= feed.shelves.count - 2 {
-                            Task { await loadMore() }
-                        }
-                    }
             }
 
-            if isLoadingMore {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                        .tint(Theme.accent)
-                    Spacer()
+            if let token = feed.continuation {
+                let request = PageRequest(feed: feedKey, generation: generation, token: token)
+                VStack(spacing: 8) {
+                    if activePage == request {
+                        ProgressView().accessibilityLabel("Loading more results")
+                    } else if let pageError {
+                        Text(pageError).font(.footnote).foregroundStyle(Theme.secondaryLabel)
+                        Button("Retry") { Task { await loadMore(request) } }
+                            .buttonStyle(.glass)
+                    } else {
+                        Button("Load more") { Task { await loadMore(request) } }
+                            .buttonStyle(.glass)
+                    }
                 }
                 .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+                .task(id: request) {
+                    guard pageError == nil else { return }
+                    await loadMore(request)
+                }
             }
         }
     }
@@ -225,72 +247,72 @@ struct YTDiscoverView: View {
     // MARK: - Data Loading
 
     private func load(force: Bool) async {
-        isLoading = true
+        let key = feedKey
+        let request = UUID()
+        generation = request
+        activePage = nil
+        pageError = nil
         errorMessage = nil
+        guard force || (key.scope == .moods ? moodSections == nil : feeds[key] == nil) else {
+            isLoading = false
+            return
+        }
+        isLoading = true
+        defer { if generation == request { isLoading = false } }
         do {
-            switch scope {
-            case .forYou:
-                let result = try await YouTubeMusic.shared.home(params: selectedChip?.target.params, forceRefresh: force)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    feed = result
-                    moodSections = nil
-                }
-            case .explore:
-                let result = try await YouTubeMusic.shared.explore(forceRefresh: force)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    feed = result
-                    moodSections = nil
-                }
-            case .moods:
+            if key.scope == .moods {
                 let result = try await YouTubeMusic.shared.moodsAndGenres(forceRefresh: force)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    moodSections = result
-                    feed = nil
-                }
-            case .newReleases:
-                let result = try await YouTubeMusic.shared.newReleases(forceRefresh: force)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    feed = result
-                    moodSections = nil
-                }
-            case .charts:
-                let result = try await YouTubeMusic.shared.charts(forceRefresh: force)
-                guard !Task.isCancelled else { return }
-                withAnimation(.smooth(duration: 0.2)) {
-                    feed = result
-                    moodSections = nil
-                }
+                guard !Task.isCancelled, generation == request, feedKey == key else { return }
+                moodSections = result
+                return
             }
-            isLoading = false
-        } catch is CancellationError {
+            let result: YTDiscoverFeed
+            switch key.scope {
+            case .forYou:
+                result = try await YouTubeMusic.shared.home(params: key.chip?.params, forceRefresh: force)
+            case .explore:
+                result = try await YouTubeMusic.shared.explore(forceRefresh: force)
+            case .newReleases:
+                result = try await YouTubeMusic.shared.newReleases(forceRefresh: force)
+            case .charts:
+                result = try await YouTubeMusic.shared.charts(forceRefresh: force)
+            case .moods:
+                return
+            }
+            guard !Task.isCancelled, generation == request, feedKey == key else { return }
+            withAnimation(.smooth(duration: 0.2)) { feeds[key] = result }
         } catch {
-            guard !Task.isCancelled else { return }
-            Log.api.warning("YouTube Discover (\(scope.rawValue)) failed: \(error.localizedDescription)")
-            errorMessage = error.localizedDescription
-            isLoading = false
+            guard !Task.isCancelled, generation == request, feedKey == key else { return }
+            Log.api.warning("YouTube Discover (\(key.scope.rawValue)) failed: \(error.localizedDescription)")
+            if feeds[key] != nil || (key.scope == .moods && moodSections != nil) {
+                player.report("Couldn’t refresh YouTube Music. \(error.localizedDescription)")
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
-    private func loadMore() async {
-        guard scope == .forYou, let token = feed?.continuation, !isLoadingMore else { return }
-        isLoadingMore = true
+    private func loadMore(_ request: PageRequest) async {
+        guard !Task.isCancelled, !isLoading, activePage == nil, owns(request) else { return }
+        pageError = nil
+        activePage = request
+        defer { if activePage == request { activePage = nil } }
         do {
-            let next = try await YouTubeMusic.shared.continueHome(token: token)
-            guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.2)) {
-                if var current = feed {
-                    current.shelves.append(contentsOf: next.shelves)
-                    current.continuation = next.continuation
-                    feed = current
-                }
-            }
+            let next = try await YouTubeMusic.shared.continueHome(token: request.token)
+            guard !Task.isCancelled, owns(request), var current = feeds[request.feed] else { return }
+            var seen = Set(current.shelves.map(\.id))
+            current.shelves += next.shelves.filter { seen.insert($0.id).inserted }
+            current.continuation = next.continuation == request.token ? nil : next.continuation
+            withAnimation(.smooth(duration: 0.2)) { feeds[request.feed] = current }
         } catch {
+            guard !Task.isCancelled, owns(request) else { return }
             Log.api.warning("YouTube Discover continuation failed: \(error.localizedDescription)")
+            pageError = "Couldn’t load more results."
         }
-        isLoadingMore = false
+    }
+
+    private func owns(_ request: PageRequest) -> Bool {
+        feedKey == request.feed && generation == request.generation
+            && feeds[request.feed]?.continuation == request.token
     }
 }

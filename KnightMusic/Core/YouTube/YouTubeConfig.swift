@@ -15,7 +15,10 @@ struct YouTubeClientProfile: Codable, Hashable, Sendable {
     var androidSdkVersion: Int?
 
     func context(visitorData: String?) -> [String: Any] {
-        var client: [String: Any] = ["clientName": name, "clientVersion": version, "hl": "en", "gl": "US",
+        let locale = Locale.current
+        var client: [String: Any] = ["clientName": name, "clientVersion": version,
+                                     "hl": locale.language.languageCode?.identifier ?? "en",
+                                     "gl": locale.region?.identifier ?? "US",
                                      "timeZone": "UTC", "utcOffsetMinutes": 0]
         if !userAgent.isEmpty { client["userAgent"] = userAgent }
         if let deviceMake { client["deviceMake"] = deviceMake }

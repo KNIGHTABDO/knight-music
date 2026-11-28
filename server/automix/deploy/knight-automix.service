@@ -12,10 +12,6 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/home/knight/automix/.venv/bin/python -m automix.service
 Restart=always
 RestartSec=5
-# Analysis is background work: never slow down Navidrome or the desktop.
-Nice=10
-CPUWeight=20
-IOSchedulingClass=idle
 
 [Install]
 WantedBy=multi-user.target

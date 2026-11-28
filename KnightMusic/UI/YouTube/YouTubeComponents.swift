@@ -83,6 +83,7 @@ struct YTLoader<Value: Sendable, Content: View>: View {
 /// An album, artist, playlist or song/video tile. Tapping a song starts a radio from it, like YouTube Music.
 struct YTItemTile: View {
     let item: YTItem
+    var songRadio = false
 
     @Environment(PlayerEngine.self) private var player
     @Environment(\.youTubeLibraryMatches) private var matches
@@ -92,10 +93,17 @@ struct YTItemTile: View {
         case .song(let s):
             Button {
                 Haptics.impact(.medium)
-                if let local = matches[s.song.id] {
-                    player.play([local])
+                let song = s.song
+                let match = matches[song.id]
+                if songRadio {
+                    Task { await player.startYouTubeSearchRadio(from: song, libraryMatch: match) }
                 } else {
-                    Task { await player.startStation(from: s.song) }
+                    let chosen = player.preferredYouTubeSong(song, libraryMatch: match)
+                    if chosen.id != song.id {
+                        player.play([chosen])
+                    } else {
+                        Task { await player.startStation(from: song) }
+                    }
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -149,9 +157,13 @@ struct YTItemTile: View {
 struct YTSongList: View {
     let songs: [Song]
     var numbered = false
+    var songRadio = false
+    var onSelectSong: (() -> Void)? = nil
+    var playSelection: (([Song], Int) -> Void)? = nil
 
     var body: some View {
-        YTSongListContent(songs: songs, numbered: numbered)
+        YTSongListContent(songs: songs, numbered: numbered, songRadio: songRadio,
+                          onSelectSong: onSelectSong, playSelection: playSelection)
             .modifier(YouTubeLibraryMatching(songs: songs))
     }
 }
@@ -159,20 +171,36 @@ struct YTSongList: View {
 private struct YTSongListContent: View {
     let songs: [Song]
     let numbered: Bool
+    let songRadio: Bool
+    let onSelectSong: (() -> Void)?
+    let playSelection: (([Song], Int) -> Void)?
     @Environment(\.youTubeLibraryMatches) private var matches
     @Environment(PlayerEngine.self) private var player
 
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                let local = matches[song.id]
                 Button {
                     Haptics.selection()
-                    player.play(songs.map { matches[$0.id] ?? $0 }, startAt: index, shuffle: false)
+                    onSelectSong?()
+                    if songRadio {
+                        Task { await player.startYouTubeSearchRadio(from: song, libraryMatch: local) }
+                    } else {
+                        let playable = songs.map { candidate in
+                            player.preferredYouTubeSong(candidate, libraryMatch: matches[candidate.id])
+                        }
+                        if let playSelection {
+                            playSelection(playable, index)
+                        } else {
+                            player.play(playable, startAt: index, shuffle: false)
+                        }
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         SongRow(title: song.title, subtitle: song.artist, duration: song.durationSeconds,
                                 leading: numbered ? .trackNumber(index + 1) : .artwork(song.coverArt),
-                                isPlaying: player.currentSong?.id == (matches[song.id] ?? song).id, isPaused: !player.isPlaying) {
+                                isPlaying: player.currentSong?.id == song.id || (local != nil && player.currentSong?.id == local?.id), isPaused: !player.isPlaying) {
                             SongActionsMenu(song: song)
                         }
                         if matches[song.id] != nil {
@@ -201,6 +229,7 @@ struct YTCollectionHeader: View {
     var detail: String?
     var thumbnail: String?
     let songs: [Song]
+    var onPlay: ((Bool) -> Void)? = nil
 
     @Environment(PlayerEngine.self) private var player
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -265,7 +294,7 @@ struct YTCollectionHeader: View {
         HStack(spacing: 12) {
             Button {
                 Haptics.impact(.medium)
-                player.play(songs, startAt: 0, shuffle: false)
+                if let onPlay { onPlay(false) } else { player.play(songs, startAt: 0, shuffle: false) }
             } label: {
                 Label("Play", systemImage: "play.fill")
                     .font(.system(size: 16, weight: .semibold))
@@ -277,7 +306,7 @@ struct YTCollectionHeader: View {
 
             Button {
                 Haptics.impact(.medium)
-                player.play(songs, shuffle: true)
+                if let onPlay { onPlay(true) } else { player.play(songs, shuffle: true) }
             } label: {
                 Label("Shuffle", systemImage: "shuffle")
                     .font(.system(size: 16, weight: .semibold))
@@ -296,6 +325,7 @@ struct YTShelfView: View {
     let shelf: YTShelf
     var onHeaderTap: (() -> Void)? = nil
     var onSelectItem: (() -> Void)? = nil
+    var songRadio = false
 
     var body: some View {
         ShelfSection(
@@ -306,10 +336,10 @@ struct YTShelfView: View {
             onHeaderTap: onHeaderTap
         ) { item in
             if let onSelectItem {
-                YTItemTile(item: item)
+                YTItemTile(item: item, songRadio: songRadio)
                     .simultaneousGesture(TapGesture().onEnded { onSelectItem() })
             } else {
-                YTItemTile(item: item)
+                YTItemTile(item: item, songRadio: songRadio)
             }
         }
         .scrollClipDisabled()
@@ -362,12 +392,14 @@ private struct YTSongColumnsContent: View {
                     ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                         Button {
                             Haptics.impact(.light)
-                            player.play(songs.map { matches[$0.id] ?? $0 }, startAt: index, shuffle: false)
+                            let playable = songs.map { player.preferredYouTubeSong($0, libraryMatch: matches[$0.id]) }
+                            player.play(playable, startAt: index, shuffle: false)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 SongRow(
                                     song: song,
-                                    isPlaying: player.currentSong?.id == (matches[song.id] ?? song).id,
+                                    isPlaying: player.currentSong?.id == song.id
+                                        || (matches[song.id] != nil && player.currentSong?.id == matches[song.id]?.id),
                                     isPaused: !player.isPlaying
                                 )
                                 if matches[song.id] != nil { InLibraryBadge().padding(.leading, 60) }

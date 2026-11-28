@@ -1,6 +1,16 @@
 import AVFoundation
 import Foundation
 
+struct PlaybackStartupTiming {
+    let intent: TimeInterval
+    var addressResolved: TimeInterval?
+    var sourceResolved: TimeInterval?
+    var playRequested: TimeInterval?
+    var mediaBuffered: TimeInterval?
+    var itemReady: TimeInterval?
+    var baseline: TimeInterval = 0
+}
+
 // Fast starts for streamed songs. AVPlayer's own start rule (`automaticallyWaitsToMinimizeStalling`) waits
 // until it predicts the whole song can play through, which on a slow link or a lossless original can take
 // many seconds even though plenty of audio is already buffered. Once a few seconds are in hand the start is
@@ -15,7 +25,6 @@ extension PlayerEngine {
     func holdBackgroundCaching(for p: PreparedItem) {
         guard !p.isRadio else { return }
         p.startupDeferred = true
-        if p.startRequestedAt == nil { p.startRequestedAt = ProcessInfo.processInfo.systemUptime }
         cancelYouTubePrefetch()
         if p.resolved.kind == .streaming {
             streamCache.holdBackground()
@@ -67,11 +76,6 @@ extension PlayerEngine {
     func startupFinished(_ p: PreparedItem) {
         let freshStart = p.quickStart
         p.quickStart = false
-        if let requested = p.startRequestedAt {
-            p.startRequestedAt = nil
-            let ms = Int((ProcessInfo.processInfo.systemUptime - requested) * 1000)
-            PlaybackLog.logger.info("Start: \(ms, privacy: .public) ms to sound (\(String(describing: p.resolved.kind), privacy: .public), kicks \(p.kicks, privacy: .public))")
-        }
         if freshStart {
             p.kicks = 0
             p.lastKickUptime = -.infinity
@@ -79,6 +83,37 @@ extension PlayerEngine {
         guard !p.startedOnce else { return }
         p.startedOnce = true
         readyForStartupWork(p)
+    }
+
+    func takeStartupTiming(_ carried: PlaybackStartupTiming? = nil) -> PlaybackStartupTiming {
+        let timing = carried ?? pendingStartup ?? PlaybackStartupTiming(intent: ProcessInfo.processInfo.systemUptime)
+        pendingStartup = nil
+        return timing
+    }
+
+    func beginStartupTiming(for item: PreparedItem, timing: PlaybackStartupTiming, at position: TimeInterval) {
+        var timing = timing
+        let now = ProcessInfo.processInfo.systemUptime
+        timing.sourceResolved = timing.sourceResolved ?? now
+        timing.baseline = position.isFinite ? position : 0
+        if item.item.status == .readyToPlay { timing.itemReady = now }
+        if !item.item.loadedTimeRanges.isEmpty { timing.mediaBuffered = now }
+        item.startupTiming = timing
+    }
+
+    func logStartupProgress(_ item: PreparedItem, position: TimeInterval, now: TimeInterval) {
+        guard let timing = item.startupTiming, timing.playRequested != nil,
+              position > timing.baseline + 0.02 else { return }
+        item.startupTiming = nil
+        func phase(_ time: TimeInterval?) -> String {
+            guard let time else { return "n/a" }
+            let ms = Int(max(0, time - timing.intent) * 1000)
+            return String(ms)
+        }
+        let provider = item.isRadio ? "radio" : item.entry.song.isYouTube ? "youtube" : "navidrome"
+        let media = item.youtubeLoader?.firstMediaAt ?? timing.mediaBuffered
+        let source = String(describing: item.resolved.kind)
+        PlaybackLog.logger.info("Start \(provider, privacy: .public)/\(source, privacy: .public) ms from intent: address=\(phase(timing.addressResolved), privacy: .public) source=\(phase(timing.sourceResolved), privacy: .public) play=\(phase(timing.playRequested), privacy: .public) media=\(phase(media), privacy: .public) ready=\(phase(timing.itemReady), privacy: .public) advancing=\(phase(now), privacy: .public)")
     }
 
     func kickStartIfBuffered(_ p: PreparedItem) {

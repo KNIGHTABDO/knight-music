@@ -40,35 +40,6 @@ struct YTAlbumView: View {
     }
 }
 
-struct YTPlaylistView: View {
-    let browseId: String
-
-    var body: some View {
-        YTLoader(id: browseId, load: { [browseId] in try await YouTubeMusic.shared.playlist(browseId) }) { page in
-            let songs = page.songs.map(\.song)
-            let detail = [page.detail, KMFormat.songCount(songs.count)]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    YTCollectionHeader(title: page.title, subtitle: page.subtitle, detail: detail,
-                                       thumbnail: page.thumbnail, songs: songs)
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.top, 8)
-                    YTSongList(songs: songs)
-                }
-                .padding(.bottom, 24)
-            }
-            .navigationTitle(page.title)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { YTAddAllMenu(songs: songs) }
-            }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .scrollEdgeEffectStyle(.soft, for: .top)
-    }
-}
-
 struct YTArtistView: View {
     let browseId: String
 

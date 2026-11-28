@@ -4,8 +4,16 @@ import GRDB
 /// One background-built index shared by every visible YouTube list. No network or row-level DB reads.
 struct YouTubeLibraryIndex: Sendable, Equatable {
     let revision: UUID
-    private var titles: [String: [Song]]
-    private var videoIDs: [String: Song]
+    private struct MatchFields: Equatable, Sendable {
+        let id: String
+        let artist: String?
+        let album: String?
+        let duration: Int?
+        let versions: Set<String>
+    }
+
+    private var titles: [String: [MatchFields]]
+    private var videoIDs: [String: String]
 
     static let empty = YouTubeLibraryIndex(revision: UUID(), titles: [:], videoIDs: [:])
 
@@ -14,33 +22,39 @@ struct YouTubeLibraryIndex: Sendable, Equatable {
         titles = [:]
         videoIDs = [:]
         for song in songs where !song.isYouTube {
-            titles[Self.titleKey(song.title), default: []].append(song)
+            let fields = MatchFields(id: song.id, artist: song.artist, album: song.album,
+                                     duration: song.duration, versions: NavidromeImportCenter.versionTags(song.title))
+            titles[Self.titleKey(song.title), default: []].append(fields)
             // Imports retain the source video ID in yt-dlp's [id] filename.
             if let path = song.path,
                let range = path.range(of: #"\[[A-Za-z0-9_-]{11}\]"#, options: .regularExpression) {
-                videoIDs[String(path[range].dropFirst().dropLast())] = song
+                videoIDs[String(path[range].dropFirst().dropLast())] = song.id
             }
         }
     }
 
-    private init(revision: UUID, titles: [String: [Song]], videoIDs: [String: Song]) {
+    private init(revision: UUID, titles: [String: [MatchFields]], videoIDs: [String: String]) {
         self.revision = revision
         self.titles = titles
         self.videoIDs = videoIDs
     }
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision || (lhs.videoIDs == rhs.videoIDs && lhs.titles == rhs.titles)
+    }
 
-    func matches(_ songs: [Song]) -> [String: Song] {
-        var result: [String: Song] = [:]
+    func matches(_ songs: [Song]) -> [String: String] {
+        var result: [String: String] = [:]
         for source in songs where source.isYouTube {
+            if Task.isCancelled { return [:] }
             if let id = source.youTubeVideoId, let exact = videoIDs[id] {
                 result[source.id] = exact
                 continue
             }
             let candidates = titles[Self.titleKey(source.title)] ?? []
+            let versions = NavidromeImportCenter.versionTags(source.title)
             result[source.id] = candidates.first { candidate in
-                guard NavidromeImportCenter.versionTags(candidate.title) == NavidromeImportCenter.versionTags(source.title),
+                guard candidate.versions == versions,
                       let artist = source.artist, let other = candidate.artist,
                       ArrivalWatcher.artistOverlaps(trackArtist: artist, songArtist: other) else { return false }
                 if let album = source.album, !album.isEmpty, let actual = candidate.album, !actual.isEmpty,
@@ -49,7 +63,7 @@ struct YouTubeLibraryIndex: Sendable, Equatable {
                     return abs(duration - actual) <= max(10, duration / 20)
                 }
                 return true
-            }
+            }?.id
         }
         return result
     }
@@ -67,7 +81,9 @@ struct YouTubeLibraryIndex: Sendable, Equatable {
 extension LibraryRepository {
     func youTubeLibraryIndex() -> LiveQuery<YouTubeLibraryIndex> {
         query("youtube-library-index", initial: .empty) { db in
-            YouTubeLibraryIndex(songs: try Song.fetchAll(db))
+            YouTubeLibraryIndex(songs: try Song.fetchAll(db, sql: """
+                SELECT id, title, artist, album, duration, path FROM song ORDER BY rowid
+                """))
         }
     }
 }

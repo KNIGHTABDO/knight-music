@@ -16,6 +16,7 @@ final class NavidromeImportCenter {
         let force: Bool
         let accountId: UUID
         let existingSongIds: Set<String>
+        let baselineID: UUID
         var conversationId: String?
         var importedSong: Song?
         var state: State = .waiting
@@ -47,6 +48,7 @@ final class NavidromeImportCenter {
     @ObservationIgnored private weak var ui: UIState?
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private var didResume = false
+    @ObservationIgnored private var writingBaselines: Set<UUID> = []
 
     /// The job the progress pill shows: the running one, else the latest finished one.
     var visibleJob: Job? {
@@ -81,7 +83,8 @@ final class NavidromeImportCenter {
         guard !saved.isEmpty else { return }
         for item in saved where !jobs.contains(where: { $0.song.id == item.song.id && !$0.isFinished }) {
             jobs.append(Job(song: item.song, force: item.force, accountId: item.accountId,
-                            existingSongIds: item.existingSongIds, conversationId: item.conversationId,
+                            existingSongIds: item.existingSongIds, baselineID: item.baselineID ?? UUID(),
+                            conversationId: item.conversationId,
                             stage: "Resuming…"))
         }
         Log.api.info("Resuming \(saved.count) Navidrome import(s)")
@@ -111,28 +114,61 @@ final class NavidromeImportCenter {
     /// Adds a whole YouTube album or playlist. Songs with a same-version copy in the library, or already
     /// being added, are skipped; similar-but-different versions are added (the user asked for all of them).
     func addAll(_ songs: [Song], app: AppModel, ui: UIState) {
-        guard app.activeAccount?.id != nil else {
+        guard let account = app.activeAccount?.id, let database = app.database else {
             ui.showToast("Sign in to your server to add these songs.")
             return
         }
         attach(app, ui)
+        let activation = app.accountActivation
+        Task {
+            do {
+                let prepared = try await database.pool.read { db in
+                    try Self.prepareBatch(songs, in: db)
+                }
+                guard app.accountActivation == activation else { return }
+                let fresh = prepared.songs.filter { !isBusy($0) }
+                let skipped = prepared.skipped + prepared.songs.count - fresh.count
+                guard !fresh.isEmpty else {
+                    ui.showToast(skipped > 0 ? "Already in your library or being added" : "Nothing to add")
+                    return
+                }
+                Haptics.impact(.light)
+                admit(fresh, force: false, accountId: account, baseline: prepared.baseline)
+                let skippedNote = skipped > 0 ? " · \(skipped) skipped" : ""
+                ui.showToast("Adding \(KMFormat.songCount(fresh.count))\(skippedNote)…")
+            } catch {
+                guard app.accountActivation == activation else { return }
+                Log.database.error("Couldn’t prepare playlist import: \(error.localizedDescription)")
+                ui.showToast("Couldn’t check your library. Try adding again.")
+            }
+        }
+    }
+
+    private nonisolated static func prepareBatch(_ songs: [Song], in db: Database) throws
+        -> (songs: [Song], skipped: Int, baseline: Set<String>) {
+        let rows = try Song.fetchAll(db, sql: "SELECT id, title, artist FROM song")
+        let sources = songs.filter(\.isYouTube)
+        let wanted = Set(sources.map { baseTitle($0.title) })
+        var byTitle: [String: [Song]] = [:]
+        for row in rows where !row.isYouTube {
+            let title = baseTitle(row.title)
+            if wanted.contains(title) { byTitle[title, default: []].append(row) }
+        }
+
         var seen = Set<String>()
         var skipped = 0
-        let fresh = songs.filter { song in
-            guard song.isYouTube, seen.insert(song.id).inserted else { return false }
-            let owned = existingCopies(of: song, in: app)
-                .contains { Self.versionTags($0.title) == Self.versionTags(song.title) }
-            if owned || isBusy(song) { skipped += 1; return false }
+        let fresh = sources.filter { song in
+            guard seen.insert(song.id).inserted else { return false }
+            let tags = versionTags(song.title)
+            let base = baseTitle(song.title)
+            let copies = base.isEmpty ? [] : byTitle[base] ?? []
+            if copies.contains(where: { sameArtist(song, $0) && versionTags($0.title) == tags }) {
+                skipped += 1
+                return false
+            }
             return true
         }
-        guard !fresh.isEmpty else {
-            ui.showToast(skipped > 0 ? "Already in your library" : "Nothing to add")
-            return
-        }
-        Haptics.impact(.light)
-        guard enqueue(fresh, force: false) else { return }
-        let skippedNote = skipped > 0 ? " · \(skipped) already there" : ""
-        ui.showToast("Adding \(KMFormat.songCount(fresh.count))\(skippedNote)…")
+        return (fresh, skipped, Set(rows.map(\.id)))
     }
 
     func resolve(_ confirmation: Confirmation, addAnyway: Bool) {
@@ -153,11 +189,21 @@ final class NavidromeImportCenter {
         persist()
     }
 
-    private func persist() {
+    private func persist(admitting baseline: UUID? = nil) {
         PendingImportsFile.save(jobs.filter { !$0.isFinished }.map {
             PendingImport(song: $0.song, force: $0.force, accountId: $0.accountId,
-                          existingSongIds: $0.existingSongIds, conversationId: $0.conversationId)
-        })
+                          existingSongIds: $0.existingSongIds, conversationId: $0.conversationId,
+                          baselineID: $0.baselineID)
+        }) { [weak self] saved in
+            Task { @MainActor in
+                guard let self else { return }
+                if !saved { ui?.showToast("Couldn’t save pending imports on this device.") }
+                if let baseline {
+                    writingBaselines.remove(baseline)
+                    if nextWaitingJob != nil { startRunnerIfNeeded() }
+                }
+            }
+        }
     }
 
     // MARK: - Queue
@@ -172,19 +218,28 @@ final class NavidromeImportCenter {
         guard let app, let accountId = app.activeAccount?.id, let database = app.database else { return false }
         do {
             let ids = try database.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM song")) }
-            withAnimation(.smooth) {
-                jobs.append(contentsOf: songs.map {
-                    Job(song: $0, force: force, accountId: accountId, existingSongIds: ids)
-                })
-            }
-            persist()
+            admit(songs, force: force, accountId: accountId, baseline: ids)
         } catch {
             Log.database.error("Couldn't prepare import: \(error.localizedDescription)")
             ui?.showToast("Couldn't read your library. Try adding again.")
             return false
         }
-        startRunnerIfNeeded()
         return true
+    }
+
+    private func admit(_ songs: [Song], force: Bool, accountId: UUID, baseline: Set<String>) {
+        let baselineID = UUID()
+        writingBaselines.insert(baselineID)
+        withAnimation(.smooth) {
+            jobs.append(contentsOf: songs.map {
+                Job(song: $0, force: force, accountId: accountId, existingSongIds: baseline, baselineID: baselineID)
+            })
+        }
+        persist(admitting: baselineID)
+    }
+
+    private var nextWaitingJob: Job? {
+        jobs.first { $0.state == .waiting && !writingBaselines.contains($0.baselineID) }
     }
 
     private func startRunnerIfNeeded() {
@@ -193,7 +248,7 @@ final class NavidromeImportCenter {
             guard let self else { return }
             await drain()
             runner = nil
-            if jobs.contains(where: { $0.state == .waiting }) { startRunnerIfNeeded() }
+            if nextWaitingJob != nil { startRunnerIfNeeded() }
         }
     }
 
@@ -212,12 +267,12 @@ final class NavidromeImportCenter {
 
     private func drain() async {
         while !Task.isCancelled {
-            while !Task.isCancelled, let index = jobs.firstIndex(where: { $0.state == .waiting }) {
-                await run(jobs[index].id)
+            while !Task.isCancelled, let job = nextWaitingJob {
+                await run(job.id)
             }
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled else { return }
-            if !jobs.contains(where: { $0.state == .waiting }) {
+            if nextWaitingJob == nil {
                 withAnimation(.smooth) { dismissFinished() }
                 return
             }
@@ -457,16 +512,20 @@ final class NavidromeImportCenter {
 
     /// Library songs with the same base title (version tags and brackets stripped) and an overlapping artist.
     private func existingCopies(of song: Song, in app: AppModel) -> [Song] {
-        let base = ArrivalWatcher.normalize(Self.stripVersionWords(song.title))
+        let base = Self.baseTitle(song.title)
         guard !base.isEmpty, let database = app.database else { return [] }
-        let artist = song.artist ?? ""
         let candidates = (try? database.pool.read { try LibraryQueries.search($0, text: base, limit: 50) })?.songs ?? []
-        return candidates.filter { candidate in
-            guard !candidate.isYouTube,
-                  ArrivalWatcher.normalize(Self.stripVersionWords(candidate.title)) == base else { return false }
-            guard !artist.isEmpty, let other = candidate.artist, !other.isEmpty else { return artist.isEmpty }
-            return ArrivalWatcher.artistOverlaps(trackArtist: artist, songArtist: other)
-        }
+        return candidates.filter { !$0.isYouTube && Self.baseTitle($0.title) == base && Self.sameArtist(song, $0) }
+    }
+
+    private nonisolated static func baseTitle(_ title: String) -> String {
+        ArrivalWatcher.normalize(stripVersionWords(title))
+    }
+
+    private nonisolated static func sameArtist(_ song: Song, _ candidate: Song) -> Bool {
+        let artist = song.artist ?? ""
+        guard !artist.isEmpty, let other = candidate.artist, !other.isEmpty else { return artist.isEmpty }
+        return ArrivalWatcher.artistOverlaps(trackArtist: artist, songArtist: other)
     }
 
     private nonisolated static let versionWords = [
@@ -484,7 +543,7 @@ final class NavidromeImportCenter {
     }
 
     /// The title without " - Slowed + Reverb" style suffixes (bracketed ones are removed by `normalize`).
-    private static func stripVersionWords(_ title: String) -> String {
+    private nonisolated static func stripVersionWords(_ title: String) -> String {
         guard let dash = title.range(of: " - ", options: .backwards) else { return title }
         let suffix = title[dash.upperBound...]
         return versionTags(String(suffix)).isEmpty ? title : String(title[..<dash.lowerBound])

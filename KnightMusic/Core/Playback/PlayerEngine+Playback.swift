@@ -27,6 +27,12 @@ extension PlayerEngine {
         return !services.isOffline && services.urls != nil
     }
 
+    func preferredYouTubeSong(_ song: Song, libraryMatch: Song?) -> Song {
+        guard let libraryMatch else { return song }
+        if isLocal(libraryMatch) || (!isPlayable(song) && isPlayable(libraryMatch)) { return libraryMatch }
+        return song
+    }
+
     func streamURL(for song: Song, quality: StreamQuality) -> URL? {
         if let videoId = song.youTubeVideoId { return YouTubeResourceLoader.url(videoId: videoId) }
         return services.urls?.streamURL(songId: song.id, maxBitRate: quality.maxBitRate,
@@ -111,7 +117,9 @@ extension PlayerEngine {
     /// Make `index` (or the nearest playable entry) current. Returns false if nothing was playable.
     @discardableResult
     func load(index: Int, autoplay: Bool, startAt: TimeInterval = 0,
-              scanBackward: Bool = false, silent: Bool = false, waitForAddress: Bool = true) -> Bool {
+              scanBackward: Bool = false, silent: Bool = false, waitForAddress: Bool = true,
+              timing: PlaybackStartupTiming? = nil) -> Bool {
+        let startup = autoplay ? takeStartupTiming(timing) : nil
         playbackLoadRevision += 1
         watchdog.itemChanged()
         isAwaitingAddress = false
@@ -160,9 +168,11 @@ extension PlayerEngine {
                     return
                 }
                 let target = self.order.firstIndex(where: { $0.id == entry.id })
+                var timing = startup
+                timing?.addressResolved = ProcessInfo.processInfo.systemUptime
                 self.load(index: target ?? self.currentIndex, autoplay: self.playbackAllowed,
                           startAt: target == nil ? 0 : pendingStart,
-                          scanBackward: scanBackward, silent: silent, waitForAddress: false)
+                          scanBackward: scanBackward, silent: silent, waitForAddress: false, timing: timing)
                 self.saveQueueNow()
             }
             return true
@@ -182,7 +192,8 @@ extension PlayerEngine {
             if failedEntryIds.contains(entry.id) { continue }
             guard let resolved = resolve(entry.song) else { continue }
             currentIndex = i
-            activate(entry: entry, resolved: resolved, autoplay: autoplay, startAt: i == index ? startAt : 0)
+            activate(entry: entry, resolved: resolved, autoplay: autoplay, startAt: i == index ? startAt : 0,
+                     timing: startup)
             return true
         }
         stopPlayer()
@@ -199,7 +210,10 @@ extension PlayerEngine {
         nowPlaying.setSong(song, isLive: false, duration: duration, elapsed: startAt, rate: 0,
                            queueIndex: start, queueCount: order.count)
         remote?.refresh()
-        if autoplay { waitForPlayableSource(immediate: !silent) }
+        if autoplay {
+            pendingStartup = startup
+            waitForPlayableSource(immediate: !silent)
+        }
         if !silent {
             if autoplay {
                 report(services.isOffline ? "Waiting for a connection to play this queue."
@@ -211,7 +225,10 @@ extension PlayerEngine {
         return false
     }
 
-    func activate(entry: QueueEntry, resolved: ResolvedSource, autoplay: Bool, startAt: TimeInterval) {
+    func activate(entry: QueueEntry, resolved: ResolvedSource, autoplay: Bool, startAt: TimeInterval,
+                  timing: PlaybackStartupTiming? = nil) {
+        var startup = autoplay ? takeStartupTiming(timing) : nil
+        startup?.sourceResolved = ProcessInfo.processInfo.systemUptime
         settleRetempo()
         settleAutoMix(keepIncoming: false)
         scrobbler.end()
@@ -233,6 +250,7 @@ extension PlayerEngine {
         player.removeAllItems()
         player.insert(prepared.item, after: nil)
         let shouldPlay = autoplay && playbackAllowed
+        if shouldPlay, let startup { beginStartupTiming(for: prepared, timing: startup, at: startAt) }
         player.automaticallyWaitsToMinimizeStalling = true
         if shouldPlay { holdBackgroundCaching(for: prepared) }
         else { releaseStartupWork() }
@@ -240,7 +258,7 @@ extension PlayerEngine {
         if startAt > 0 { seek(to: startAt) }
         applyVolume()
         if shouldPlay {
-            prepared.startRequestedAt = ProcessInfo.processInfo.systemUptime
+            prepared.startupTiming?.playRequested = ProcessInfo.processInfo.systemUptime
             player.play()
             isPlaying = true
         } else {
@@ -304,6 +322,7 @@ extension PlayerEngine {
     }
 
     func clearPlayback() {
+        pendingStartup = nil
         stopPlayer()
         scrobbler.end()
         remote?.cancelSeeking()
@@ -430,6 +449,10 @@ extension PlayerEngine {
 
     func promoteNext() {
         guard let next = nextPrepared else { return }
+        if playbackAllowed {
+            beginStartupTiming(for: next, timing: takeStartupTiming(), at: 0)
+            next.startupTiming?.playRequested = ProcessInfo.processInfo.systemUptime
+        }
         scrobbler.end()
         tracked?.observations.removeAll()
         tracked = next
@@ -442,7 +465,6 @@ extension PlayerEngine {
             streamCache.releaseHold()
             startupFinished(next)               // gapless handoff: already audible
         } else {
-            next.startRequestedAt = ProcessInfo.processInfo.systemUptime
             if playbackAllowed { holdBackgroundCaching(for: next) }
         }
         readyForStartupWork(next)
@@ -671,6 +693,7 @@ extension PlayerEngine {
         currentTime = t
 
         guard isPlaying, !isBuffering else { return }
+        logStartupProgress(tracked, position: t, now: now)
         if !scrobbleBegun, let song = currentSong, currentRadio == nil {
             scrobbleBegun = true
             scrobbler.begin(song)
@@ -706,6 +729,7 @@ extension PlayerEngine {
     func itemStatusChanged(_ p: PreparedItem) {
         switch p.item.status {
         case .readyToPlay:
+            if p.startupTiming?.itemReady == nil { p.startupTiming?.itemReady = ProcessInfo.processInfo.systemUptime }
             if p === tracked {
                 readyForStartupWork(p)
                 itemMetricsChanged(p)
@@ -719,6 +743,9 @@ extension PlayerEngine {
 
     func itemMetricsChanged(_ p: PreparedItem) {
         guard p === tracked else { return }
+        if p.startupTiming?.mediaBuffered == nil, !p.item.loadedTimeRanges.isEmpty {
+            p.startupTiming?.mediaBuffered = ProcessInfo.processInfo.systemUptime
+        }
         let d = p.songTime(p.item.duration.seconds)
         if !p.isRadio, d.isFinite, d > 0, abs(d - duration) > 0.5 {
             duration = d

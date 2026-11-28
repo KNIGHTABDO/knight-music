@@ -3,6 +3,8 @@ import SwiftUI
 /// Toolbar menu on YouTube albums and playlists: add every song to Navidrome in one go.
 struct YTAddAllMenu: View {
     let songs: [Song]
+    var hasMore = false
+    var onAddAll: (() -> Void)? = nil
 
     @Environment(AppModel.self) private var app
     @Environment(UIState.self) private var ui
@@ -11,13 +13,13 @@ struct YTAddAllMenu: View {
     var body: some View {
         Menu {
             Button("Add All to Navidrome", systemImage: "square.and.arrow.down.on.square") {
-                if songs.count > 10 { isConfirming = true } else { addAll() }
+                if hasMore || songs.count > 10 { isConfirming = true } else { addAll() }
             }
-            .disabled(songs.isEmpty)
+            .disabled(songs.isEmpty && !hasMore)
         } label: {
             Label("More", systemImage: "ellipsis")
         }
-        .confirmationDialog("Add \(KMFormat.songCount(songs.count)) to Navidrome?", isPresented: $isConfirming,
+        .confirmationDialog(hasMore ? "Add the full playlist to Navidrome?" : "Add \(KMFormat.songCount(songs.count)) to Navidrome?", isPresented: $isConfirming,
                             titleVisibility: .visible) {
             Button("Add All") { addAll() }
         } message: {
@@ -26,6 +28,10 @@ struct YTAddAllMenu: View {
     }
 
     private func addAll() {
-        NavidromeImportCenter.shared.addAll(songs, app: app, ui: ui)
+        if let onAddAll {
+            onAddAll()
+        } else {
+            NavidromeImportCenter.shared.addAll(songs, app: app, ui: ui)
+        }
     }
 }

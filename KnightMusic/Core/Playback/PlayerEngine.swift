@@ -46,9 +46,7 @@ final class PreparedItem {
     var isRadio: Bool { resolved.kind == .radio }
     /// Set when the item is an AutoMix incoming song with its blend tempo baked in (item time ≠ song time).
     var warp: TimeWarp?
-    /// Startup bookkeeping: when play was asked for (for the time-to-first-sound log), how many times a stalled
-    /// start was nudged, and whether upcoming YouTube songs were already resolved ahead.
-    var startRequestedAt: TimeInterval?
+    var startupTiming: PlaybackStartupTiming?
     var kicks = 0
     var lastKickUptime: TimeInterval = -.infinity
     var startedOnce = false
@@ -212,7 +210,10 @@ final class PlayerEngine {
         userWantsPlaying && !isInterrupted && !interruptionPreventsResume && !DuetMedia.movieHasFocus
     }
 
-    func beginPlayback() {
+    var pendingStartup: PlaybackStartupTiming?
+
+    func beginPlayback(startingAt intent: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        pendingStartup = PlaybackStartupTiming(intent: intent)
         userWantsPlaying = true
         interruptionPreventsResume = false
         lastPlaybackStartedAt = ProcessInfo.processInfo.systemUptime
@@ -372,6 +373,7 @@ final class PlayerEngine {
 
     func play(_ songs: [Song], startAt: Int? = nil, shuffle: Bool = false) {
         guard !songs.isEmpty else { return }
+        let intent = ProcessInfo.processInfo.systemUptime
         stashLibraryQueue(replacingWith: songs)
         let entries = songs.map(QueueEntry.init)
         endStation()
@@ -390,12 +392,13 @@ final class PlayerEngine {
             order = entries
             currentIndex = start
         }
-        beginPlayback()
+        beginPlayback(startingAt: intent)
         load(index: currentIndex, autoplay: true)
         saveQueueNow()
     }
 
     func playRadio(_ station: RadioStation) {
+        let intent = ProcessInfo.processInfo.systemUptime
         guard let url = URL(string: station.streamUrl) else {
             report("Invalid radio stream address for \(station.name).")
             return
@@ -413,7 +416,7 @@ final class PlayerEngine {
         originalOrder = [entry]
         currentIndex = 0
         shuffleEnabled = false
-        beginPlayback()
+        beginPlayback(startingAt: intent)
         let resolved = ResolvedSource(url: url, kind: .radio, quality: nil, description: "Live Radio")
         activate(entry: entry, resolved: resolved, autoplay: true, startAt: 0)
         remote?.refresh()
@@ -438,6 +441,8 @@ final class PlayerEngine {
     }
 
     func suspendPlayback() {
+        pendingStartup = nil
+        tracked?.startupTiming = nil
         playbackLoadRevision += 1
         isAwaitingAddress = false
         releaseStartupWork()
@@ -454,6 +459,7 @@ final class PlayerEngine {
 
     func resume() {
         guard !order.isEmpty else { return }
+        let wasPlaying = player.timeControlStatus == .playing
         if !userWantsPlaying, let entry = currentEntry { failedEntryIds.remove(entry.id) }
         beginPlayback()
         guard playbackAllowed else { return }
@@ -466,6 +472,10 @@ final class PlayerEngine {
                 retryWaitingPlayback()
             }
             return
+        }
+        let startup = takeStartupTiming()
+        if let tracked, !wasPlaying {
+            beginStartupTiming(for: tracked, timing: startup, at: elapsedNow())
         }
         if let tracked, tracked.resolved.kind == .streaming, !tracked.entry.song.isYouTube, services.isResolvingAddress?() == true {
             let loadRevision = playbackLoadRevision
@@ -483,9 +493,14 @@ final class PlayerEngine {
                       AppModel.shared?.accountActivation == activation, self.playbackAllowed else { return }
                 if self.sourceUsesOldAddress(tracked) {
                     PlaybackLog.logger.info("Cold launch: reloading current song with newly resolved address")
-                    self.load(index: self.currentIndex, autoplay: true, startAt: self.currentTime, waitForAddress: false)
+                    var timing = startup
+                    timing.addressResolved = ProcessInfo.processInfo.systemUptime
+                    self.load(index: self.currentIndex, autoplay: true, startAt: self.currentTime,
+                              waitForAddress: false, timing: timing)
                     return
                 }
+                tracked.startupTiming?.addressResolved = ProcessInfo.processInfo.systemUptime
+                tracked.startupTiming?.playRequested = ProcessInfo.processInfo.systemUptime
                 if !tracked.startupWorkDone { self.holdBackgroundCaching(for: tracked) }
                 if !self.resumeAutoMixDecks() { self.player.play() }
                 self.isPlaying = true
@@ -495,6 +510,7 @@ final class PlayerEngine {
             return
         }
         if let tracked, !tracked.startupWorkDone { holdBackgroundCaching(for: tracked) }
+        tracked?.startupTiming?.playRequested = ProcessInfo.processInfo.systemUptime
         if !resumeAutoMixDecks() { player.play() }
         isPlaying = true
         let rate = isBuffering ? 0.0 : 1.0
@@ -503,6 +519,7 @@ final class PlayerEngine {
 
     func next() {
         guard !order.isEmpty, currentRadio == nil else { return }
+        let intent = ProcessInfo.processInfo.systemUptime
         remote?.cancelSeeking()
         // Skipping mid-blend finishes it: the incoming song simply carries on alone.
         if let session = mixSession, session.phase == .mixing {
@@ -515,7 +532,7 @@ final class PlayerEngine {
             finishQueue()
             return
         }
-        beginPlayback()
+        beginPlayback(startingAt: intent)
         // Fast path: the gapless next item is already prepared.
         if playbackAllowed, repeatMode != .one, let prepared = nextPrepared, order.indices.contains(target),
            order[target].id == prepared.entry.id {
@@ -531,6 +548,7 @@ final class PlayerEngine {
 
     func previous() {
         guard !order.isEmpty, currentRadio == nil else { return }
+        let intent = ProcessInfo.processInfo.systemUptime
         remote?.cancelSeeking()
         if mixSession != nil { cancelMix(reprepare: false) }
         if mixTail != nil { settleAutoMix(keepIncoming: true) }
@@ -539,7 +557,7 @@ final class PlayerEngine {
             return
         }
         let target = currentIndex > 0 ? currentIndex - 1 : order.count - 1
-        beginPlayback()
+        beginPlayback(startingAt: intent)
         load(index: target, autoplay: true, scanBackward: true)
     }
 

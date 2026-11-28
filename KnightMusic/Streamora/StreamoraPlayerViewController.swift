@@ -136,12 +136,13 @@ final class StreamoraPlayerViewController: UIViewController, UIGestureRecognizer
     /// Lock screen / headset play-pause while the classic player has the movie focus (Knight Music's commands stay quiet then).
     private func setupRemote() {
         let c = MPRemoteCommandCenter.shared()
-        func add(_ cmd: MPRemoteCommand, _ f: @escaping (VLCMediaPlayer) -> Void) {
+        func add(_ cmd: MPRemoteCommand, _ f: @escaping @MainActor (VLCMediaPlayer) -> Void) {
             cmd.isEnabled = true
             let t = cmd.addTarget { [weak self] _ in
-                guard let self = self, !self.finished, DuetMedia.movieHasFocus else { return .commandFailed }
-                f(self.player)
-                return .success
+                DuetMedia.routeRemoteCommand(movie: true) {
+                    guard let self, !self.finished else { return }
+                    f(self.player)
+                }
             }
             commandTargets.append((cmd, t))
         }

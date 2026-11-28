@@ -13,12 +13,21 @@ public final class RecognitionActivityManager {
 
     private var currentActivity: Activity<MusicRecognitionAttributes>?
     private var dismissTask: Task<Void, Never>?
+    private var posterTask: Task<Void, Never>?
+    public private(set) var revision = 0
+    private var endingIDs: Set<String> = []
+    private var matchedContent: ActivityContent<MusicRecognitionAttributes.ContentState>?
+    private let artworkSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 4
+        return URLSession(configuration: configuration)
+    }()
     private let appGroupIdentifier = "group.com.knightabdo.knightmusic"
 
     private var activeActivity: Activity<MusicRecognitionAttributes>? {
         // An ended activity waiting out its dismissal time ignores updates, so it can't be reused.
         if let currentActivity, currentActivity.activityState == .active { return currentActivity }
-        return Activity<MusicRecognitionAttributes>.activities.first { $0.activityState == .active }
+        return Activity<MusicRecognitionAttributes>.activities.first { $0.activityState == .active && !endingIDs.contains($0.id) }
     }
 
     private init() {}
@@ -26,14 +35,19 @@ public final class RecognitionActivityManager {
     /// false when no Live Activity could start, which AudioRecordingIntent requires to keep recording.
     @discardableResult
     public func startListening() -> Bool {
+        revision &+= 1
+        let revision = self.revision
         dismissTask?.cancel()
         dismissTask = nil
+        posterTask?.cancel()
+        matchedContent = nil
         removeOldPosters()
 
         // If activity already running, update it to listening state
         if let activity = activeActivity {
             currentActivity = activity
             Task {
+                guard revision == self.revision, matchedContent == nil else { return }
                 await activity.update(
                     ActivityContent(
                         state: MusicRecognitionAttributes.ContentState(phase: .listening),
@@ -69,43 +83,66 @@ public final class RecognitionActivityManager {
     public func updateMatched(title: String, artist: String, artworkURL: URL?, localSongId: String?) async {
         guard let activity = activeActivity else { return }
 
-        // Download artwork to shared container so WidgetKit can load it synchronously from disk
-        var artworkFileName: String? = nil
-        if let artworkURL {
-            let filename = "shazam_art_\(UUID().uuidString.prefix(8)).jpg"
-            if let sharedContainer = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-                let fileURL = sharedContainer.appendingPathComponent(filename)
-                if let (data, _) = try? await URLSession.shared.data(from: artworkURL), let poster = bannerPoster(from: data) {
-                    if (try? poster.write(to: fileURL)) != nil {
-                        artworkFileName = filename
+        let revision = self.revision
+        let content = ActivityContent(
+            state: MusicRecognitionAttributes.ContentState(
+                phase: .matched(title: title, artist: artist, artworkURL: artworkURL?.absoluteString,
+                                artworkFileName: nil, localSongId: localSongId)
+            ),
+            staleDate: nil
+        )
+        matchedContent = content
+        await activity.update(content, alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(artist)", sound: .default))
+        guard revision == self.revision else { return }
+
+        if let artworkURL, let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
+            posterTask?.cancel()
+            posterTask = Task {
+                let filename = "shazam_art_\(UUID().uuidString).jpg"
+                do {
+                    let (data, response) = try await artworkSession.data(from: artworkURL)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, let poster = bannerPoster(from: data) else {
+                        recognitionLog.warning("Couldn’t decode recognition artwork")
+                        return
                     }
+                    guard !Task.isCancelled, revision == self.revision else { return }
+                    try poster.write(to: container.appendingPathComponent(filename))
+                    await enrichMatch(revision: revision, filename: filename)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    recognitionLog.warning("Couldn’t load recognition artwork: \(error.localizedDescription)")
                 }
             }
         }
 
+        dismissTask?.cancel()
+        dismissTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, revision == self.revision else { return }
+            let finalContent = matchedContent ?? content
+            endingIDs.insert(activity.id)
+            currentActivity = nil
+            await activity.end(finalContent, dismissalPolicy: .after(Date().addingTimeInterval(30)))
+            endingIDs.remove(activity.id)
+        }
+    }
+
+    public func updateLocalSongID(_ id: String, revision: Int) async {
+        await enrichMatch(revision: revision, songID: id)
+    }
+
+    private func enrichMatch(revision: Int, filename: String? = nil, songID: String? = nil) async {
+        guard revision == self.revision, let activity = activeActivity, let matchedContent,
+              case let .matched(title, artist, url, existingFile, localSongId) = matchedContent.state.phase else { return }
         let content = ActivityContent(
             state: MusicRecognitionAttributes.ContentState(
-                phase: .matched(
-                    title: title,
-                    artist: artist,
-                    artworkURL: artworkURL?.absoluteString,
-                    artworkFileName: artworkFileName,
-                    localSongId: localSongId
-                )
+                phase: .matched(title: title, artist: artist, artworkURL: url,
+                                artworkFileName: filename ?? existingFile, localSongId: songID ?? localSongId)
             ),
             staleDate: nil
         )
-        // The alert is what makes iOS drop the banner over the current app; a plain update changes it silently.
-        await activity.update(content, alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(artist)", sound: .default))
-
-        // Ending with a later dismissal leaves iOS to remove it, even if the app is suspended by then.
-        dismissTask?.cancel()
-        dismissTask = Task {
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
-            await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(30)))
-            self.currentActivity = nil
-        }
+        self.matchedContent = content
+        await activity.update(content)
     }
 
     private func bannerPoster(from data: Data) -> Data? {
@@ -130,6 +167,7 @@ public final class RecognitionActivityManager {
 
     public func updateNotFound() async {
         guard let activity = activeActivity else { return }
+        let revision = self.revision
 
         await activity.update(
             ActivityContent(
@@ -139,16 +177,18 @@ public final class RecognitionActivityManager {
             alertConfiguration: AlertConfiguration(title: "No Match Found", body: "Knight Music couldn't identify this song.", sound: .default)
         )
 
+        guard revision == self.revision else { return }
         dismissTask?.cancel()
         dismissTask = Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, revision == self.revision else { return }
             await self.endActivity()
         }
     }
 
     public func updateError(_ message: String) async {
         guard let activity = activeActivity else { return }
+        let revision = self.revision
 
         await activity.update(
             ActivityContent(
@@ -157,15 +197,19 @@ public final class RecognitionActivityManager {
             )
         )
 
+        guard revision == self.revision else { return }
         dismissTask?.cancel()
         dismissTask = Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, revision == self.revision else { return }
             await self.endActivity()
         }
     }
 
     public func endActivity(cleanupFileName: String? = nil) async {
+        revision &+= 1
+        posterTask?.cancel()
+        matchedContent = nil
         dismissTask?.cancel()
         dismissTask = nil
 
@@ -175,9 +219,12 @@ public final class RecognitionActivityManager {
             try? FileManager.default.removeItem(at: fileURL)
         }
 
-        for activity in Activity<MusicRecognitionAttributes>.activities {
-            await activity.end(nil, dismissalPolicy: .immediate)
-        }
+        let activities = Activity<MusicRecognitionAttributes>.activities.filter { !endingIDs.contains($0.id) }
+        endingIDs.formUnion(activities.map(\.id))
         currentActivity = nil
+        for activity in activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+            endingIDs.remove(activity.id)
+        }
     }
 }

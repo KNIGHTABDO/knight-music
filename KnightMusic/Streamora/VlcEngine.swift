@@ -18,6 +18,7 @@ extension Double {
     var vlcMillis: Int32 { Int32(clamping: Int64(max(0, min(self.isFinite ? self : 0, 1_000_000)) * 1000)) }
 }
 
+@MainActor
 final class VlcEngine: NSObject {
     private let player = VLCMediaPlayer()
     // VLC hangs a tap recognizer on the drawable's superview: keep it on a container that never gets touches
@@ -85,7 +86,9 @@ final class VlcEngine: NSObject {
         player.media = media
         player.play()
 
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
         setMeta(title: title, subtitle: subtitle, poster: poster)
         setupRemote()
     }
@@ -127,12 +130,13 @@ final class VlcEngine: NSObject {
 
     private func setupRemote() {
         let c = MPRemoteCommandCenter.shared()
-        func add(_ cmd: MPRemoteCommand, _ f: @escaping (MPRemoteCommandEvent) -> Void) {
+        func add(_ cmd: MPRemoteCommand, _ f: @escaping @MainActor (MPRemoteCommandEvent) -> Void) {
             cmd.isEnabled = true
             let t = cmd.addTarget { [weak self] e in
-                guard let self = self, !self.done, DuetMedia.movieHasFocus else { return .commandFailed }
-                f(e)
-                return .success
+                DuetMedia.routeRemoteCommand(movie: true) {
+                    guard let self, !self.done else { return }
+                    f(e)
+                }
             }
             commandTargets.append((cmd, t))
         }

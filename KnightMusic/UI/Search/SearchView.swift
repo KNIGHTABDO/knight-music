@@ -11,6 +11,8 @@ struct SearchView: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     @State private var retry = 0
+    @State private var suggestions: [String] = []
+    @State private var suggestionError = false
     @State private var recentSearches: [String] = []
     @State private var fallbackSession = SearchSession()
     @AppStorage("search_source") private var source: SearchSource = .library
@@ -49,8 +51,14 @@ struct SearchView: View {
         case artists = "Artists"
         case albums = "Albums"
         case songs = "Songs"
+        case videos = "Videos"
         case playlists = "Playlists"
         var id: String { rawValue }
+        var category: YTSearchCategory? { YTSearchCategory(rawValue: rawValue.lowercased()) }
+
+        init(category: YTSearchCategory) {
+            self = SearchScope(rawValue: category.rawValue.capitalized) ?? .top
+        }
     }
 
     private struct SearchDwellID: Hashable {
@@ -112,6 +120,14 @@ struct SearchView: View {
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, prompt: source == .youTube ? "Search YouTube Music" : "Artists, Albums, Songs and More")
+        .searchSuggestions {
+            if source == .youTube && searchFocused {
+                if suggestionError { Text("Couldn’t load suggestions").foregroundStyle(Theme.secondaryLabel) }
+                ForEach(suggestions, id: \.self) { suggestion in
+                    Text(suggestion).searchCompletion(suggestion)
+                }
+            }
+        }
         .searchFocused($searchFocused)
         .sensoryFeedback(.selection, trigger: scope)
         .sensoryFeedback(.selection, trigger: source)
@@ -133,6 +149,22 @@ struct SearchView: View {
         .onChange(of: source, initial: true) { _, source in session.sourceChanged(to: source) }
         .onChange(of: searchFocused) { _, focused in
             if focused, query.isEmpty, let snapshot { query = snapshot.query.text }
+        }
+        .task(id: searchFocused && source == .youTube ? request : nil) {
+            suggestions = []
+            suggestionError = false
+            guard searchFocused, source == .youTube, !request.text.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+                let found = try await YouTubeMusic.shared.suggestions(request.text)
+                guard !Task.isCancelled else { return }
+                var seen = Set<String>()
+                suggestions = found.filter { seen.insert($0).inserted }
+            } catch {
+                guard !Task.isCancelled else { return }
+                Log.api.warning("YouTube suggestions failed: \(error.localizedDescription)")
+                suggestionError = true
+            }
         }
         .task(id: SearchTaskID(query: request, retry: retry)) {
             await session.search(request, library: library)
@@ -160,7 +192,8 @@ struct SearchView: View {
         switch snapshot.results {
         case .youTube:
             YouTubeSearchResultsView(session: session, account: snapshot.query.account, scope: scope,
-                                     onSelectResult: { addRecentSearch(snapshot.query.text) })
+                                     onSelectResult: { addRecentSearch(snapshot.query.text) },
+                                     onCorrection: { query = $0 })
         case .library(let results):
             if isEmpty(results, playlists: playlists) {
                 VStack(spacing: 24) {
@@ -181,12 +214,10 @@ struct SearchView: View {
         switch results {
         case .library(let results): !isEmpty(results, playlists: playlists)
         case .youTube(let results, _):
-            switch scope {
-            case .top: !results.isEmpty
-            case .songs: !results.songs.isEmpty || !results.videos.isEmpty
-            case .albums: !results.albums.isEmpty
-            case .artists: !results.artists.isEmpty
-            case .playlists: !results.playlists.isEmpty
+            if let category = scope.category {
+                !results.items(for: category).isEmpty
+            } else {
+                !results.isEmpty
             }
         }
     }
@@ -301,7 +332,7 @@ struct SearchView: View {
         case .top: results.isEmpty && playlists.isEmpty
         case .artists: results.artists.isEmpty
         case .albums: results.albums.isEmpty
-        case .songs: results.songs.isEmpty
+        case .songs, .videos: results.songs.isEmpty
         case .playlists: playlists.isEmpty
         }
     }
@@ -336,7 +367,7 @@ struct SearchView: View {
                 artistsList(results.artists)
             case .albums:
                 albumsGrid(results.albums)
-            case .songs:
+            case .songs, .videos:
                 songsSection(results.songs, title: nil, showsMore: false)
             case .playlists:
                 playlistsList(playlists)

@@ -119,14 +119,59 @@ struct YTDiscoverFeed: Sendable {
     var continuation: String?
 }
 
-struct YTSearchResults: Sendable {
-    var songs: [YTSong] = []
-    var videos: [YTSong] = []
-    var albums: [YTAlbumItem] = []
-    var artists: [YTArtistItem] = []
-    var playlists: [YTPlaylistItem] = []
+enum YTSearchCategory: String, CaseIterable, Sendable {
+    case songs, artists, albums, videos, playlists
 
-    var isEmpty: Bool { songs.isEmpty && videos.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty }
+    init(item: YTItem) {
+        switch item {
+        case .song(let song): self = song.isVideo ? .videos : .songs
+        case .artist: self = .artists
+        case .album: self = .albums
+        case .playlist: self = .playlists
+        }
+    }
+
+    func accepts(_ item: YTItem) -> Bool {
+        if case .song = item { return self == .songs || self == .videos }
+        return self == Self(item: item)
+    }
+}
+
+struct YTSearchPage: Sendable {
+    var items: [YTItem] = []
+    var continuation: String?
+}
+
+struct YTSearchResults: Sendable {
+    var topResult: YTItem?
+    var correction: String?
+    var order: [YTSearchCategory] = []
+    var mixedItems: [YTSearchCategory: [YTItem]] = [:]
+    var pages: [YTSearchCategory: YTSearchPage] = [:]
+    var pending: Set<YTSearchCategory> = []
+    var errors: [YTSearchCategory: String] = [:]
+    var completed: Set<YTSearchCategory> = []
+
+    var isEmpty: Bool { topResult == nil && mixedItems.isEmpty && pages.values.allSatisfy { $0.items.isEmpty } }
+
+    func items(for category: YTSearchCategory) -> [YTItem] {
+        pages[category]?.items ?? mixedItems[category] ?? []
+    }
+
+    func topItems(for category: YTSearchCategory) -> [YTItem] {
+        let mixed = mixedItems[category] ?? []
+        var seen = Set(mixed.map(\.id))
+        return mixed + (pages[category]?.items ?? []).filter { seen.insert($0.id).inserted }
+    }
+
+    mutating func apply(_ page: YTSearchPage, to category: YTSearchCategory, after token: String?) {
+        var items = token == nil ? [] : pages[category]?.items ?? []
+        var seen = Set(items.map(\.id))
+        items += page.items.filter { category.accepts($0) && seen.insert($0.id).inserted }
+        pages[category] = YTSearchPage(items: items, continuation: page.continuation == token ? nil : page.continuation)
+        completed.insert(category)
+        if !order.contains(category) { order.append(category) }
+    }
 }
 
 struct YTAlbumPage: Sendable {

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import os
 
 /// What the broadcast extension needs to reach the server. Lives in the App Group because extensions can't read the
 /// app's Keychain item; holds a salted token, never the password.
@@ -70,7 +71,7 @@ public enum RecognitionClientError: LocalizedError {
 
 public enum RecognitionClient {
     private struct Reply: Decodable {
-        var match: Bool
+        var match: Bool?
         var id: String?
         var title: String?
         var artist: String?
@@ -81,22 +82,84 @@ public enum RecognitionClient {
         var error: String?
     }
 
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 22
+        return URLSession(configuration: configuration)
+    }()
+
+    private static func probe(_ url: URL) async throws -> Int {
+        let deadline = ContinuousClock.now + .seconds(2)
+        return try await withThrowingTaskGroup(of: Int.self) { group in
+            group.addTask {
+                var request = URLRequest(url: url, timeoutInterval: 2)
+                request.httpMethod = "HEAD"
+                let (_, response) = try await session.data(for: request)
+                guard let status = (response as? HTTPURLResponse)?.statusCode else {
+                    throw URLError(.badServerResponse)
+                }
+                return status
+            }
+            group.addTask {
+                try await ContinuousClock().sleep(until: deadline)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let status = try await group.next() else { throw URLError(.cancelled) }
+            return status
+        }
+    }
+
     /// nil means the server answered and the clip matched nothing; a failed lookup always throws.
     public static func identify(wav: Data, credentials: RecognitionCredentials) async throws -> RecognizedTrack? {
+        let deadline = ContinuousClock.now + .seconds(22)
+        return try await withThrowingTaskGroup(of: RecognizedTrack?.self) { group in
+            group.addTask { try await upload(wav: wav, credentials: credentials) }
+            group.addTask {
+                try await ContinuousClock().sleep(until: deadline)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
+        }
+    }
+
+    private static func upload(wav: Data, credentials: RecognitionCredentials) async throws -> RecognizedTrack? {
         var lastError: Error = RecognitionClientError.server("No server address is configured.")
         for endpoint in credentials.endpoints {
+            try Task.checkCancellation()
             do {
-                var request = URLRequest(url: endpoint, timeoutInterval: 12)
+                // Use HEAD to bound reachability without applying a two-second timeout to recognition itself.
+                // Older servers return 501, which also proves the endpoint is reachable.
+                if var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+                    components.query = nil
+                    if let url = components.url {
+                        let code = try await probe(url)
+                        if [502, 503, 504].contains(code) {
+                            lastError = RecognitionClientError.server("Recognition server returned error \(code).")
+                            continue
+                        }
+                    }
+                }
+                var request = URLRequest(url: endpoint, timeoutInterval: 22)
                 request.httpMethod = "POST"
                 request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
-                let (data, response) = try await URLSession.shared.upload(for: request, from: wav)
+                let (data, response) = try await session.upload(for: request, from: wav)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 401 { throw RecognitionClientError.unauthorized }
                 let reply = try? JSONDecoder().decode(Reply.self, from: data)
-                guard status == 200, let reply else {
-                    throw RecognitionClientError.server(reply?.error ?? "The server returned error \(status). Update it with deploy/install.sh.")
+                guard status == 200, let reply, let matched = reply.match else {
+                    let error = RecognitionClientError.server(reply?.error ?? "Recognition server returned error \(status).")
+                    if [404, 502, 503, 504].contains(status) {
+                        lastError = error
+                        continue
+                    }
+                    throw error
                 }
-                guard reply.match, let title = reply.title else { return nil }
+                guard matched else { return nil }
+                guard let title = reply.title else {
+                    throw RecognitionClientError.server("The recognition server returned a match without a title.")
+                }
                 return RecognizedTrack(
                     id: reply.id ?? UUID().uuidString,
                     title: title,
@@ -126,38 +189,73 @@ public enum RecognitionOutcome: Sendable {
 }
 
 public enum RecognitionLoop {
-    /// Retries on a growing clip: most songs match within seconds, quiet or noisy rooms need more audio.
-    private static let attemptOffsets = [5, 10, 16, 23, 30]
-    private static let clipSeconds = 12
+    private static let attemptOffsets = [3, 6, 10, 15, 22, 30]
     private static let silenceRMS = 20.0
+    private static let log = Logger(subsystem: "com.knightabdo.knightmusic", category: "recognition")
+
+    private enum Event: Sendable {
+        case tick(Int)
+        case reply(RecognizedTrack?)
+        case failure(String, unauthorized: Bool)
+    }
 
     public static func run(collector: PCMClipCollector, credentials: RecognitionCredentials) async -> RecognitionOutcome {
         let clock = ContinuousClock()
         let start = clock.now
-        var heardSound = false
-        var failure: String?
-        for offset in attemptOffsets {
-            do {
-                try await clock.sleep(until: start + .seconds(offset))
-            } catch {
-                return .cancelled
-            }
-            guard let clip = collector.clip(seconds: clipSeconds), clip.rms >= silenceRMS else { continue }
-            heardSound = true
-            do {
-                if let track = try await RecognitionClient.identify(wav: clip.wav, credentials: credentials) {
-                    return .matched(track)
+        let deadline = start + .seconds(30)
+        return await withTaskGroup(of: Event?.self) { group in
+            defer { group.cancelAll() }
+            for offset in attemptOffsets {
+                group.addTask {
+                    do { try await clock.sleep(until: start + .seconds(offset)) } catch { return nil }
+                    return .tick(offset)
                 }
-                failure = nil
-            } catch RecognitionClientError.unauthorized {
-                return .failed(RecognitionClientError.unauthorized.localizedDescription)
-            } catch {
-                if Task.isCancelled { return .cancelled }
-                failure = error.localizedDescription
             }
+            var inFlight = 0
+            var heardSound = false
+            var hadReply = false
+            var failure: String?
+            var rejectedCredentials = false
+            while let event = await group.next() {
+                guard let event, !Task.isCancelled else { return .cancelled }
+                if clock.now >= deadline { break }
+                switch event {
+                case .tick(let offset):
+                    guard !rejectedCredentials, inFlight < 2,
+                          let clip = collector.clip(seconds: offset <= 6 ? 8 : 12),
+                          clip.rms >= silenceRMS else { continue }
+                    heardSound = true
+                    inFlight += 1
+                    group.addTask {
+                        do {
+                            return .reply(try await RecognitionClient.identify(wav: clip.wav, credentials: credentials))
+                        } catch RecognitionClientError.unauthorized {
+                            return .failure(RecognitionClientError.unauthorized.localizedDescription, unauthorized: true)
+                        } catch {
+                            guard !Task.isCancelled else { return nil }
+                            return .failure(error.localizedDescription, unauthorized: false)
+                        }
+                    }
+                case .reply(let track):
+                    inFlight -= 1
+                    if let track {
+                        log.info("Recognition matched after \(start.duration(to: clock.now).description, privacy: .public)")
+                        return .matched(track)
+                    }
+                    hadReply = true
+                case .failure(let message, let unauthorized):
+                    inFlight -= 1
+                    log.warning("Recognition attempt failed: \(message, privacy: .public)")
+                    if unauthorized { rejectedCredentials = true }
+                    failure = message
+                }
+                if rejectedCredentials && inFlight == 0 { break }
+            }
+            if hadReply { return .notFound }
+            if let failure { return .failed("Couldn’t complete recognition. \(failure)") }
+            if heardSound { return .failed("The recognition server didn’t respond in time.") }
+            return .silent
         }
-        if let failure { return .failed("Couldn't reach the recognition server: \(failure)") }
-        return heardSound ? .notFound : .silent
     }
 }
 
@@ -227,7 +325,8 @@ public final class PCMClipCollector: @unchecked Sendable {
         lock.lock()
         let recent = Array(samples.suffix(seconds * Self.sampleRate))
         lock.unlock()
-        guard recent.count >= 3 * Self.sampleRate else { return nil }
+        // The tap delivers whole buffers, so the 3-second tick can be short by one buffer.
+        guard recent.count >= Self.sampleRate * 11 / 4 else { return nil }
         let energy = recent.reduce(0.0) { $0 + Double($1) * Double($1) }
         return (Self.wav(recent), (energy / Double(recent.count)).squareRoot())
     }

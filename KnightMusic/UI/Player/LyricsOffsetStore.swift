@@ -59,7 +59,8 @@ final class LyricsOffsetStore {
     /// Adjusts the user offset by delta in milliseconds.
     func adjustOffset(by deltaMs: Int, for songId: String) {
         let current = userOffset(for: songId)
-        setOffset(current + deltaMs, for: songId)
+        let (next, overflow) = current.addingReportingOverflow(deltaMs)
+        setOffset(overflow ? (deltaMs < 0 ? Int.min : Int.max) : next, for: songId)
     }
 
     /// Resets the user offset back to 0.
@@ -76,7 +77,9 @@ final class LyricsOffsetStore {
     /// Preserves existing server offset sign convention:
     /// currentMs = currentPlaybackMs + effectiveOffset.
     func effectiveOffset(serverOffset: Int?, songId: String) -> Int {
-        (serverOffset ?? 0) + userOffset(for: songId)
+        let user = userOffset(for: songId)
+        let (total, overflow) = (serverOffset ?? 0).addingReportingOverflow(user)
+        return overflow ? (user < 0 ? Int.min : Int.max) : total
     }
 
     /// Effective offset combining server lyrics offset and user offset.
