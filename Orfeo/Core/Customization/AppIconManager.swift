@@ -23,8 +23,7 @@ struct AppIconChoice: Identifiable, Hashable, Sendable {
     var previewImage: String { "IconPreview-\(id)" }
 
     static let all: [AppIconChoice] = [
-        AppIconChoice(id: primaryId, name: "Orfeo", caption: "Music and movies, interlocked"),
-        AppIconChoice(id: "Icon-OrfeoRed", name: "Orfeo Red", caption: "He looks back for the music"),
+        AppIconChoice(id: primaryId, name: "Orfeo Red", caption: "He looks back for the music"),
         AppIconChoice(id: "Icon-LaurelNotes", name: "Laurel Notes", caption: "A crown made of notes"),
         AppIconChoice(id: "Icon-OrpheusEmber", name: "Ember", caption: "Red on black, a wave of sound"),
         AppIconChoice(id: "Icon-OrpheusGold", name: "Gold Song", caption: "Singing in gold leaf"),
