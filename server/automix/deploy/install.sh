@@ -11,10 +11,13 @@ if [ ! -x "$ROOT/.venv/bin/python" ]; then
 fi
 uv pip install -q --python "$ROOT/.venv/bin/python" shazamio mutagen
 rsync -a --delete "$HERE/automix/" "$ROOT/app/automix/"
-sudo install -m 644 "$HERE/deploy/knight-automix.service" /etc/systemd/system/knight-automix.service
+# Before the Orfeo rename the unit was knight-automix: retire it so port 4534 isn't taken twice.
+sudo systemctl disable --now knight-automix.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/knight-automix.service
+sudo install -m 644 "$HERE/deploy/orfeo-automix.service" /etc/systemd/system/orfeo-automix.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now knight-automix.service
-sudo systemctl restart knight-automix.service
+sudo systemctl enable --now orfeo-automix.service
+sudo systemctl restart orfeo-automix.service
 # Public (and tailnet) access next to Navidrome: https://<host>/automix/... -> 127.0.0.1:4534/automix/...
 # `funnel` (not `serve`): a plain serve on 443 would switch the public Funnel off.
 tailscale funnel --bg --https=443 --set-path /automix http://127.0.0.1:4534/automix >/dev/null

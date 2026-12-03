@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="Duet app icon" />
+  <img src="docs/icon.png" width="128" height="128" alt="Orfeo app icon" />
 </p>
 
-<h1 align="center">Duet</h1>
+<h1 align="center">Orfeo</h1>
 
 <p align="center">
-  <strong>Knight Music and Streamora in one native app for iPhone and iPad.</strong><br />
+  <strong>Orfeo and Streamora in one native app for iPhone and iPad.</strong><br />
   A Liquid Glass client for your Navidrome library, with movies one shake away.<br />
   <a href="https://streamora-5w5.pages.dev">streamora-5w5.pages.dev</a>: the film, the tour and the install guide
 </p>
 
 <p align="center">
-  <a href="https://github.com/KNIGHTABDO/knight-music/actions/workflows/ios.yml"><img src="https://github.com/KNIGHTABDO/knight-music/actions/workflows/ios.yml/badge.svg" alt="Build status" /></a>
-  <a href="https://github.com/KNIGHTABDO/knight-music/releases/latest"><img src="https://img.shields.io/github/v/release/KNIGHTABDO/knight-music?label=release&color=FA2D48" alt="Latest release" /></a>
+  <a href="https://github.com/KNIGHTABDO/orfeo/actions/workflows/ios.yml"><img src="https://github.com/KNIGHTABDO/orfeo/actions/workflows/ios.yml/badge.svg" alt="Build status" /></a>
+  <a href="https://github.com/KNIGHTABDO/orfeo/releases/latest"><img src="https://img.shields.io/github/v/release/KNIGHTABDO/orfeo?label=release&color=FA2D48" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-26.0%2B-000000?logo=apple&logoColor=white" alt="iOS / iPadOS 26.0+" />
   <img src="https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white" alt="Swift 5" />
   <a href="https://www.navidrome.org/"><img src="https://img.shields.io/badge/server-Navidrome%20%2F%20OpenSubsonic-00A4DC" alt="Navidrome / OpenSubsonic" /></a>
@@ -22,24 +22,24 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
-  <a href="#duet-music-and-movies">Duet</a> ·
+  <a href="#orfeo-music-and-movies">Orfeo</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#building">Building</a> ·
-  <a href="https://github.com/KNIGHTABDO/knight-music/releases">Releases</a>
+  <a href="https://github.com/KNIGHTABDO/orfeo/releases">Releases</a>
 </p>
 
 ---
 
-**Duet** is an open-source iOS and iPadOS 26 app made of two halves:
+**Orfeo** is an open-source iOS and iPadOS 26 app made of two halves:
 
-- **Knight Music**, a native SwiftUI client for [Navidrome](https://www.navidrome.org/) and other OpenSubsonic servers. It has an offline-first library, beat-matched **AutoMix** transitions, **YouTube Music** next to your own songs, animated Apple Music artwork on the lock screen, song recognition, an AI music assistant, widgets and Siri.
+- **The music side**, a native SwiftUI client for [Navidrome](https://www.navidrome.org/) and other OpenSubsonic servers. It has an offline-first library, beat-matched **AutoMix** transitions, **YouTube Music** next to your own songs, animated Apple Music artwork on the lock screen, song recognition, an AI music assistant, widgets and Siri.
 - **Streamora**, a personal movie and TV app, with its native VLC player and Google Drive sync.
 
 Shake the phone to switch between them. Each side keeps its exact state while you use the other, and both share one lock screen. Because it is one app, it uses one App ID and one SideStore slot.
 
-Duet is built entirely with Apple's own Liquid Glass APIs, without custom blur stacks. It ships as an unsigned IPA, so you can sideload it with a free Apple ID; no Mac is needed.
+Orfeo is built entirely with Apple's own Liquid Glass APIs, without custom blur stacks. It ships as an unsigned IPA, so you can sideload it with a free Apple ID; no Mac is needed.
 
-> **Latest release: [v1.0.0](https://github.com/KNIGHTABDO/knight-music/releases/latest)**, Duet 1.0. The app opens with the Duet film, and its last frame curls away into the live app. The IPA and the SideStore source are now named Duet.
+> **Latest release: [v1.0.0](https://github.com/KNIGHTABDO/orfeo/releases/latest)**, Orfeo 1.0. The app opens with the intro film, and its last frame curls away into the live app. The IPA and the SideStore source are now named Orfeo.
 
 ## Screenshots
 
@@ -60,7 +60,7 @@ Duet is built entirely with Apple's own Liquid Glass APIs, without custom blur s
 
 - [Install](#install)
 - [Features](#features)
-  - [Duet: music and movies](#duet-music-and-movies)
+  - [Orfeo: music and movies](#orfeo-music-and-movies)
   - [Your library, offline-first](#your-library-offline-first)
   - [YouTube Music](#youtube-music)
   - [AutoMix](#automix)
@@ -83,14 +83,14 @@ Duet is built entirely with Apple's own Liquid Glass APIs, without custom blur s
 
 ## Install
 
-Duet is distributed as a pre-built, unsigned `.ipa`. You install it with [SideStore](https://sidestore.io/) and a free Apple ID; you need neither a Mac nor a paid developer account.
+Orfeo is distributed as a pre-built, unsigned `.ipa`. You install it with [SideStore](https://sidestore.io/) and a free Apple ID; you need neither a Mac nor a paid developer account.
 
 1. **Install SideStore** on your iPhone or iPad with your free Apple ID ([guide](https://docs.sidestore.io/)).
-2. **Add Duet**, choosing either way:
+2. **Add Orfeo**, choosing either way:
    - **Source (recommended):** in SideStore, go to **Sources → +** and add
-     `https://github.com/KNIGHTABDO/knight-music/releases/latest/download/apps.json`.
+     `https://github.com/KNIGHTABDO/orfeo/releases/latest/download/apps.json`.
      Updates then appear in SideStore by themselves.
-   - **Manual:** download `Duet.ipa` from [Releases](https://github.com/KNIGHTABDO/knight-music/releases/latest), then in SideStore tap **+** and choose the file.
+   - **Manual:** download `Orfeo.ipa` from [Releases](https://github.com/KNIGHTABDO/orfeo/releases/latest), then in SideStore tap **+** and choose the file.
 3. **Sign in** to your Navidrome server with its address (for example `https://music.example.com`), your username and your password.
 4. **Optional:** open Streamora once (shake, then tap **Switch**) and sign in to Google Drive there. Your profiles, progress and settings come back from Drive. After that you can delete the standalone Streamora app.
 
@@ -102,16 +102,16 @@ Duet is distributed as a pre-built, unsigned `.ipa`. You install it with [SideSt
 
 ## Features
 
-### Duet: music and movies
+### Orfeo: music and movies
 
-- **The Duet film.** On the first launch of 1.0, a 94-second film introduces both halves. When the end card settles, the frame curls up like a page, with the app already live underneath, and the soundtrack fades out under the curl. A Liquid Glass **Skip** takes the same path from any frame. Replay it from **Settings → Duet**. It respects the silent switch and Reduce Motion.
+- **The intro film.** On the first launch of 1.0, a 94-second film introduces both halves. When the end card settles, the frame curls up like a page, with the app already live underneath, and the soundtrack fades out under the curl. A Liquid Glass **Skip** takes the same path from any frame. Replay it from **Settings → Orfeo**. It respects the silent switch and Reduce Motion.
 - **Shake to switch.** A Liquid Glass prompt asks "Switch to Streamora?". Shake again or tap **Switch** to confirm. A countdown ring dismisses the prompt if you change your mind. The switch itself is a page curl between the two sides.
-- **Nothing reloads.** Streamora runs in its own window above Knight Music and is only shown or hidden. A half-watched episode and a half-scrolled album both stay exactly where they were.
+- **Nothing reloads.** Streamora runs in its own window above Orfeo and is only shown or hidden. A half-watched episode and a half-scrolled album both stay exactly where they were.
 - **One lock screen.** Starting a movie pauses the music, and the lock screen and remote controls follow whichever side has focus.
 - **Intermission.** The music picks up where it stopped when the movie ends or when you switch back.
 - **Streamora's full feature set**, including the **native VLC player** (MKV, HEVC, multiple audio and subtitle tracks, AirPlay), Google Drive sync, profiles, Trakt and the hand-drawn interface. It reaches the web app through the same plugin interface as the standalone Streamora app.
-- **Shortcuts and quick actions:** "Open Streamora", "Open Knight Music" and "Switch Duet Side" in Shortcuts and Siri, plus a Streamora action on the Home Screen icon.
-- **Settings → Duet · Streamora** controls the following:
+- **Shortcuts and quick actions:** "Open Streamora", "Open Orfeo" and "Switch Orfeo Side" in Shortcuts and Siri, plus a Streamora action on the Home Screen icon.
+- **Settings → Orfeo · Streamora** controls the following:
   - shake to switch
   - Ask Before Switching
   - reopening the last side at launch
@@ -225,11 +225,11 @@ Apple Music-style **beat-matched transitions**, planned on your server and playe
 ### Make it yours
 
 - **Looks:** a gallery of looks with live preview, an accent color, vinyl or circle artwork, a beat pulse, lyrics and Home layout options, and automatic day and night looks.
-- **App icons:** 25 icons in **Customize → Icons**, including twelve Duet icons and the original Knight Red.
-- **Shake action:** switch Duet, skip the song, shuffle the library or try a surprise look.
+- **App icons:** 25 icons in **Customize → Icons**, including twelve Orfeo icons and the original Knight Red.
+- **Shake action:** switch Orfeo, skip the song, shuffle the library or try a surprise look.
 
 <p align="center">
-  <img src="docs/icons.png" width="88%" alt="Duet app icons: Duet, Knight Red, Split Screen, Film Mane, Vinyl & Reel, Premiere, Film Note, Cozy Reel, Monogram, Admit One, Reel Eye, Balance" />
+  <img src="docs/icons.png" width="88%" alt="Orfeo app icons: Orfeo, Knight Red, Split Screen, Film Mane, Vinyl & Reel, Premiere, Film Note, Cozy Reel, Monogram, Admit One, Reel Eye, Balance" />
 </p>
 
 ### Everywhere on iOS
@@ -297,7 +297,7 @@ Mixing is tuned in `planner.py`, and changes ship without an app release. See [s
 
 ## Architecture
 
-Duet is a single SwiftUI app target with a widget extension. Knight Music is split into decoupled core services, a local database mirror, and a SwiftUI presentation layer. Streamora is hosted in its own window and talks to native code over a small bridge.
+Orfeo is a single SwiftUI app target with a widget extension. Orfeo is split into decoupled core services, a local database mirror, and a SwiftUI presentation layer. Streamora is hosted in its own window and talks to native code over a small bridge.
 
 ```mermaid
 flowchart TD
@@ -308,7 +308,7 @@ flowchart TD
         StreamoraWeb["Streamora web app"]
     end
 
-    subgraph Core["Knight Music · Core"]
+    subgraph Core["Orfeo · Core"]
         Resolver["AddressResolver (LAN / Tailscale failover)"]
         Client["SubsonicClient (actor)"]
         Sync["SyncEngine"]
@@ -320,12 +320,12 @@ flowchart TD
         NowPlaying["NowPlayingCenter + RemoteCommands"]
     end
 
-    subgraph UI["Knight Music · SwiftUI"]
+    subgraph UI["Orfeo · SwiftUI"]
         LiveQuery["LiveQuery (ValueObservation)"]
         Shell["RootView (Liquid Glass TabView)"]
     end
 
-    subgraph Duet["Duet"]
+    subgraph Orfeo["Orfeo"]
         Coordinator["DuetCoordinator (windows, shake, page curl)"]
         Media["DuetMedia (audio and lock-screen focus)"]
         Stage["StreamoraStageController (WKWebView)"]
@@ -359,11 +359,11 @@ flowchart TD
   - resolves a stream with InnerTube player clients;
   - reads it in ranged chunks;
   - gets a fresh URL if the old one expires partway through a song.
-- **Duet windows.** Three windows make up Duet:
+- **Streamora windows.** Three windows make up Orfeo:
 
   | Window | Level | Role |
   |---|---|---|
-  | Knight Music | `.normal` | the main app |
+  | Orfeo | `.normal` | the main app |
   | Streamora | `.normal + 1` | shown or hidden, never torn down |
   | `DuetHUDWindow` | `.normal + 2` | the glass prompt and the page curl; touches outside the prompt pass through |
 
@@ -379,25 +379,25 @@ flowchart TD
 ### Project layout
 
 ```text
-KnightMusic/
-  App/            KnightMusicApp, AppModel (root @Observable), AppActionRouter, DebugLaunch (screenshot mode)
+Orfeo/
+  App/            OrfeoApp, AppModel (root @Observable), AppActionRouter, DebugLaunch (screenshot mode)
   Core/API        Models, SubsonicClient (actor), accounts, Keychain, AddressResolver
   Core/Library    LibraryDatabase (GRDB + migrations + FTS5), SyncEngine, LibraryRepository
   Core/Playback   PlayerEngine (+AutoMix decks), PlayQueue, NowPlayingCenter, RemoteCommands, Scrobbler, StreamCache, SleepTimer
   Core/AutoMix    AutoMixPlan, AutoMixClient, MixTap
   Core/YouTube    InnerTube client, kmyt:// resource loader, live client table
   Core/…          Artwork, Downloads, Recognition, Hermes, Discord, Backup, Customization, Support
-  Duet/           DuetCoordinator, DuetHUD, DuetMedia, DuetSettings
+  Duet/            DuetCoordinator, DuetHUD, DuetMedia, DuetSettings
   UI/Intro/       IntroFilm (first-launch film window), IntroFilmController (page-curl handoff)
   Streamora/      StreamoraStageController, StreamoraBridge(+Script), VlcEngine, StreamoraPlayerViewController
   Intents/        App Intents, Shortcuts, Siri
   CarPlay/        CarPlay scene
   UI/             DesignSystem, Shell, Home, Search, Library, Detail, Player, YouTube, Recognition, Knight, Settings, Onboarding
-KnightMusicWidgets/   Now Playing, Recently Played, Favorites, Lock Screen, Control Center, recognition Live Activity, Kick Live
+OrfeoWidgets/   Now Playing, Recently Played, Favorites, Lock Screen, Control Center, recognition Live Activity, Kick Live
 server/automix/       AutoMix service (Python): analysis, planner, YouTube endpoints, deploy scripts
 config/youtube.json   remote YouTube client overrides and kill switch
 scripts/              screens.sh (CI screenshots), fetch-vlckit.sh, fetch-intro.sh (CI dependencies)
-promo/duet/           the Duet film (HyperFrames source; rendered and encoded in GitHub Actions)
+promo/duet/           the intro film (HyperFrames source; rendered and encoded in GitHub Actions)
 ```
 
 ### Dependencies
@@ -418,14 +418,14 @@ The Xcode project is generated by [XcodeGen](https://github.com/yonaskolb/XcodeG
 brew install xcodegen
 scripts/fetch-vlckit.sh      # downloads and verifies MobileVLCKit into Vendor/ (gitignored)
 xcodegen generate
-open KnightMusic.xcodeproj
+open Orfeo.xcodeproj
 ```
 
 ### Continuous integration
 
 Development happens on Linux, so GitHub Actions ([`ios.yml`](.github/workflows/ios.yml), `macos-26` runner) is the compiler:
 
-- **Every push** builds against the iOS simulator SDK. MobileVLCKit is fetched once, checked against a SHA-256 checksum, and then cached. The Duet film is fetched from the `intro-assets` release. Tag builds fail without it; branch builds go on without it.
+- **Every push** builds against the iOS simulator SDK. MobileVLCKit is fetched once, checked against a SHA-256 checksum, and then cached. The intro film is fetched from the `intro-assets` release. Tag builds fail without it; branch builds go on without it.
 - **Screenshots.** Put `[shots]` in a commit message, or `[shots:home,player,duet]` to capture only some screens. CI boots iPhone and iPad simulators, sets the clock to 9:41, and runs the app in demo mode (`-KMDemo YES -KMScreen <name>`) against the public Navidrome demo server. Every screen is uploaded as the `screens` artifact.
 
 ## Releasing
@@ -437,7 +437,7 @@ git tag v1.0.0 && git push origin main v1.0.0
 ```
 
 1. CI archives for generic iOS hardware, with the version taken from the tag.
-2. It packages an unsigned `Duet.ipa`.
+2. It packages an unsigned `Orfeo.ipa`.
 3. It publishes a GitHub Release, using the tagged commit message as the release notes.
 4. It updates the SideStore source (`apps.json`) attached to the release.
 
@@ -447,7 +447,7 @@ The in-app updater in Settings → About reads the same release.
 
 - **No analytics and no tracking.** The app talks only to the servers you configure, to YouTube Music, LRCLIB and artwork.m8tec.top for music, and to Streamora's own services for movies. Song recognition clips go to your AutoMix server, which forwards them to Shazam.
 - **Passwords** are kept in the iOS Keychain. Backups go to **your own** Navidrome account.
-- **Streamora** keeps its data in your Google Drive (`drive.file` scope). **Settings → Duet · Streamora → Sign Out of Streamora** clears it from this device only.
+- **Streamora** keeps its data in your Google Drive (`drive.file` scope). **Settings → Orfeo · Streamora → Sign Out of Streamora** clears it from this device only.
 
 ## Roadmap
 

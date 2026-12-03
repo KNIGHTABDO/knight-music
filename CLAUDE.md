@@ -1,11 +1,11 @@
-# Knight Music (app name "Duet"): native iOS/iPadOS Navidrome client
+# Orfeo (app name "Orfeo"): native iOS/iPadOS Navidrome client
 
 SwiftUI player for a personal Navidrome server (OpenSubsonic), styled like Arpeggi / Apple Music on iOS 26:
 real Liquid Glass, dark, red accent `#FA2D48`. Visual reference = the latest CI `screens` artifact (real app). **Everything works end to end
 against the real server: no mockups, fake data, placeholders or "coming soon".**
 
 Read `docs/CLAUDE-full-reference.md` when you need: the full module map, cross-module API contracts,
-Duet/Streamora bridge details, AutoMix, the visual spec, or the animated artwork pipeline.
+Orfeo/Streamora bridge details, AutoMix, the visual spec, or the animated artwork pipeline.
 
 ## Hard constraints
 - **No Mac.** Linux only; GitHub Actions (`.github/workflows/ios.yml`, macos-26) is the compiler. iOS 26.0+, iPhone + iPad, Swift 5 mode.

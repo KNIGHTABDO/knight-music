@@ -1,7 +1,7 @@
 # Every push: compile for the simulator (the compiler gate — there is no Mac locally).
 # Screenshots (never on release tags): on main, on commits containing [shots] or [shots:a,b] (quick: those screens, iPhone only), or by hand (Run workflow → screens: true).
 #   Simulator screenshots of every screen (iPhone + iPad) against demo.navidrome.org → artifact "screens".
-# Tags v*: unsigned Duet.ipa attached to a GitHub Release (install with SideStore).
+# Tags v*: unsigned Orfeo.ipa attached to a GitHub Release (install with SideStore).
 name: iOS
 
 on:
@@ -72,7 +72,7 @@ jobs:
       - name: Compile (simulator)
         run: |
           set -o pipefail
-          xcodebuild -project KnightMusic.xcodeproj -scheme KnightMusic -configuration Debug \
+          xcodebuild -project Orfeo.xcodeproj -scheme Orfeo -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/dd -clonedSourcePackagesDirPath build/SourcePackages \
             CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 \
@@ -87,18 +87,18 @@ jobs:
         run: |
           # [shots:a,b] = only those screens, iPhone only.
           export SHOT_SCREENS="$(printf '%s' "$COMMIT_MESSAGE" | sed -n 's/.*\[shots:\([a-z,-]*\)\].*/\1/p' | head -1)"
-          bash scripts/screens.sh build/dd/Build/Products/Debug-iphonesimulator/KnightMusic.app screens
+          bash scripts/screens.sh build/dd/Build/Products/Debug-iphonesimulator/Orfeo.app screens
 
       - name: CarPlay screenshots
         if: github.ref_type != 'tag' && contains(github.event.head_commit.message, '[carplay]')
         run: |
           # Re-sign ad hoc so the simulator build carries the carplay-audio entitlement (CarPlay scene only connects with it).
-          xcodebuild -project KnightMusic.xcodeproj -scheme KnightMusic -configuration Debug \
+          xcodebuild -project Orfeo.xcodeproj -scheme Orfeo -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/dd -clonedSourcePackagesDirPath build/SourcePackages \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build > build-cp.log 2>&1 || { grep -E "error:" build-cp.log | head -20; exit 1; }
-          codesign -d --entitlements - build/dd/Build/Products/Debug-iphonesimulator/KnightMusic.app 2>&1 | grep -i carplay || echo "WARNING: no carplay entitlement embedded"
-          bash scripts/carplay-screens.sh build/dd/Build/Products/Debug-iphonesimulator/KnightMusic.app screens
+          codesign -d --entitlements - build/dd/Build/Products/Debug-iphonesimulator/Orfeo.app 2>&1 | grep -i carplay || echo "WARNING: no carplay entitlement embedded"
+          bash scripts/carplay-screens.sh build/dd/Build/Products/Debug-iphonesimulator/Orfeo.app screens
 
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('screens/*.png') != ''
@@ -117,27 +117,27 @@ jobs:
             echo "Candidate version must contain three numeric components, for example 1.0.2."
             exit 1
           fi
-          xcodebuild -project KnightMusic.xcodeproj -scheme KnightMusic -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/KnightMusic.xcarchive \
+          xcodebuild -project Orfeo.xcodeproj -scheme Orfeo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/Orfeo.xcarchive \
             -clonedSourcePackagesDirPath build/SourcePackages \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive > archive.log 2>&1 || { grep -E "error:" archive.log | sort -u | head -40; tail -20 archive.log; exit 1; }
           mkdir -p Payload
-          cp -R build/KnightMusic.xcarchive/Products/Applications/KnightMusic.app Payload/
-          zip -qry Duet.ipa Payload
-          ls -lh Duet.ipa
+          cp -R build/Orfeo.xcarchive/Products/Applications/Orfeo.app Payload/
+          zip -qry Orfeo.ipa Payload
+          ls -lh Orfeo.ipa
           git log -1 --pretty=%B | grep -viE '^(co-authored-by|claude-session|\[shots\])' | sed -e 's/ \[shots\]//' > release-notes.txt || true
-          python3 scripts/make-source.py Payload/KnightMusic.app Duet.ipa "v$VERSION" release-notes.txt apps.json
-          shasum -a 256 Duet.ipa > Duet.ipa.sha256
+          python3 scripts/make-source.py Payload/Orfeo.app Orfeo.ipa "v$VERSION" release-notes.txt apps.json
+          shasum -a 256 Orfeo.ipa > Orfeo.ipa.sha256
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag' && inputs.candidate_version != ''
         with:
           name: duet-candidate-${{ inputs.candidate_version }}
           path: |
-            Duet.ipa
-            Duet.ipa.sha256
+            Orfeo.ipa
+            Orfeo.ipa.sha256
             apps.json
             release-notes.txt
 
@@ -147,5 +147,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '\n\n---\nUnsigned iPhone/iPad build. Install with SideStore (iOS/iPadOS 26+), or add the SideStore source:\nhttps://github.com/%s/releases/latest/download/apps.json\n' "$GITHUB_REPOSITORY" >> release-notes.txt
-          gh release create "$GITHUB_REF_NAME" Duet.ipa apps.json --title "Duet $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" Orfeo.ipa apps.json --title "Orfeo $GITHUB_REF_NAME" \
             --notes-file release-notes.txt

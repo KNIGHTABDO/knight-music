@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Usage: carplay-screens.sh <path/to/KnightMusic.app (ad-hoc signed, carplay entitlement)> <outdir>
-# Opens the Simulator's CarPlay display, starts Knight Music in demo mode and screenshots each CarPlay screen
+# Usage: carplay-screens.sh <path/to/Orfeo.app (ad-hoc signed, carplay entitlement)> <outdir>
+# Opens the Simulator's CarPlay display, starts Orfeo in demo mode and screenshots each CarPlay screen
 # (launch args: -KMDemo YES -KMCarPlayScreen <name>; the coordinator pushes that screen once CarPlay connects).
 set -uo pipefail
 APP="$1"; OUT="$2"; mkdir -p "$OUT"
 BUNDLE=com.knightabdo.knightmusic
 SCREENS=(listen library playlists downloads albums artists album artist playlist nowplaying upnext)
-# CarPlay home grid cell (0-based, row-major, 4 columns) holding Knight Music; override with KM_CP_ICON.
+# CarPlay home grid cell (0-based, row-major, 4 columns) holding Orfeo; override with KM_CP_ICON.
 ICON=${KM_CP_ICON:-4}
 
 UDID=$(xcrun simctl list devices available -j | python3 -c "
@@ -97,7 +97,7 @@ for s in "${SCREENS[@]}"; do
   fi
 done
 xcrun simctl spawn "$UDID" log show --last 10m --predicate 'subsystem == "com.knightabdo.knightmusic"' --style compact > "$OUT/carplay-log.txt" 2>/dev/null || true
-xcrun simctl spawn "$UDID" log show --last 10m --predicate 'process == "SpringBoard" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "carplay" OR eventMessage CONTAINS[c] "KnightMusic")' --style compact 2>/dev/null | tail -400 > "$OUT/carplay-springboard-log.txt" || true
+xcrun simctl spawn "$UDID" log show --last 10m --predicate 'process == "SpringBoard" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "carplay" OR eventMessage CONTAINS[c] "Orfeo")' --style compact 2>/dev/null | tail -400 > "$OUT/carplay-springboard-log.txt" || true
 mkdir -p "$OUT/crashes"
-find ~/Library/Logs/DiagnosticReports -mmin -30 \( -name 'SpringBoard*' -o -name 'KnightMusic*' -o -name 'CarPlay*' \) -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+find ~/Library/Logs/DiagnosticReports -mmin -30 \( -name 'SpringBoard*' -o -name 'Orfeo*' -o -name 'CarPlay*' \) -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
 ls "$OUT"

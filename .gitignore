@@ -3,7 +3,7 @@ build/
 DerivedData/
 .DS_Store
 screens/
-KnightMusic/Resources/Info.plist
+Orfeo/Resources/Info.plist
 .gemini-tasks/
 .claude/worktrees/
 .gemini-tasks-*.out
@@ -12,4 +12,4 @@ __pycache__/
 KickLiveWidget/KickSecrets.swift
 Vendor/
 promo/duet/
-KnightMusic/Resources/Intro/
+Orfeo/Resources/Intro/
