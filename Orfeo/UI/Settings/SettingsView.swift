@@ -157,6 +157,9 @@ struct SettingsView: View {
                 NavigationLink(destination: DiscordSettingsView()) {
                     Label("Discord Presence", systemImage: "bubble.left.and.bubble.right.fill")
                 }
+                NavigationLink(destination: BackgroundSettingsView()) {
+                    Label("Background", systemImage: "circle.hexagongrid.fill")
+                }
                 NavigationLink("Customize", destination: CustomizeView())
             }
 

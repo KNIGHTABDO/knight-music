@@ -382,6 +382,10 @@ final class LibraryDatabase: @unchecked Sendable {
             );
             """)
         }
+        migrator.registerMigration("v6-cover-palette") { db in
+            // Living background colors per album, so the first frame is right even offline.
+            try db.execute(sql: "CREATE TABLE coverPalette (key TEXT PRIMARY KEY NOT NULL, colors TEXT NOT NULL)")
+        }
         return migrator
     }
 }

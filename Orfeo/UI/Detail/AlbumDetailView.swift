@@ -12,6 +12,7 @@ struct AlbumDetailView: View {
     @Environment(HermesService.self) private var hermes: HermesService?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection = SongSelection()
 
     var body: some View {
@@ -35,7 +36,7 @@ struct AlbumDetailView: View {
                 )
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .livingBackground(.album, source: .cover(albumId: albumId, coverArt: content.album?.coverArt))
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .scrollEdgeEffectStyle(.soft, for: .top)
@@ -97,7 +98,12 @@ struct AlbumDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(alignment: .top) { AlbumBackdrop(coverArt: album.coverArt) }
+        .background(alignment: .top) {
+            // The living background already paints this album's colors; the glow would double them.
+            if !LivingBackgroundSettings.shared.paints(.album, colorScheme: colorScheme) {
+                AlbumBackdrop(coverArt: album.coverArt)
+            }
+        }
         .toolbar {
             toolbarItems(album: album, songs: songs)
         }

@@ -60,6 +60,11 @@ struct PlayerBackgroundView: View {
                     endPoint: .bottom
                 )
                 .ignoresSafeArea()
+            } else if LivingBackgroundSettings.shared.isOn(for: .player) {
+                LivingBackground(source: .cover(albumId: song?.albumId, coverArt: song?.coverArt),
+                                 forceDark: true, isPlayerSurface: true)
+                    .overlay { LegibilityFade() }
+                    .transition(.opacity.animation(.easeInOut(duration: 0.8)))
             } else {
                 backdrop
                     .overlay { LegibilityFade() }
@@ -69,6 +74,7 @@ struct PlayerBackgroundView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .animation(.easeInOut(duration: 0.6), value: looks.current.backdrop)
+        .animation(.easeInOut(duration: 0.6), value: LivingBackgroundSettings.shared.isOn(for: .player))
         .task(id: song?.id) {
             guard let song else {
                 animatedArtwork = nil
