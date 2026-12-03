@@ -21,6 +21,9 @@ enum ToolStepLabel {
 
         let combined = "\(lowerName) \(lowerArgs) \(command)"
 
+        // orfeo-brain names its own tool steps after the orfeo-tool command (library.*, artwork.*).
+        if let info = orfeoToolLabel(lowerName) { return info }
+
         if combined.contains("yt-dlp") {
             return Info(label: "Downloading audio", systemImage: "arrow.down.circle")
         }
@@ -44,5 +47,20 @@ enum ToolStepLabel {
             return Info(label: "Searching the web", systemImage: "globe")
         }
         return Info(label: "Working…", systemImage: "gearshape")
+    }
+
+    private static func orfeoToolLabel(_ name: String) -> Info? {
+        switch name {
+        case "library.recent": return Info(label: "Looking at what you added", systemImage: "clock")
+        case "library.stats": return Info(label: "Counting your library", systemImage: "music.note.house")
+        case "library.albums", "library.album": return Info(label: "Looking up albums", systemImage: "square.stack")
+        case "library.genres": return Info(label: "Reading genres", systemImage: "guitars")
+        case "library.top": return Info(label: "Checking most played", systemImage: "chart.bar")
+        case "artwork.status": return Info(label: "Checking animated covers", systemImage: "sparkles")
+        case "artwork.plan": return Info(label: "Planning an animated cover", systemImage: "lightbulb")
+        case "artwork.queue": return Info(label: "Ordering animated covers", systemImage: "sparkles.rectangle.stack")
+        case "artwork.redo": return Info(label: "Ordering a new version", systemImage: "arrow.triangle.2.circlepath")
+        default: return nil
+        }
     }
 }

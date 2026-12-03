@@ -1,0 +1,20 @@
+[Unit]
+Description=Orfeo brain (Knight AI 2 on Gemini via agy, Hermes-compatible run API)
+After=network-online.target navidrome.service
+
+[Service]
+User=knight
+WorkingDirectory=/home/knight/orfeo-brain/app
+Environment=HOME=/home/knight
+Environment=PATH=/home/knight/orfeo-brain/bin:/home/knight/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=ORFEO_BRAIN_HOME=/home/knight/orfeo-brain
+Environment=ORFEO_BRAIN_WORKSPACE=/home/knight/orfeo-brain/app/workspace
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m orfeo_brain.service
+# agy children live in their own process groups; kill them too on stop.
+KillMode=control-group
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

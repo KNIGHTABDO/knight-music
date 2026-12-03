@@ -408,6 +408,19 @@ actor SubsonicClient {
         return comps.url
     }
 
+    /// Artwork factory on the Navidrome host, found like AutoMix: `/artwork` behind the proxy, port 4535 on a LAN
+    /// address. `path` is under `/artwork/`, e.g. `v1/albums/<id>` or a job's `files` path.
+    nonisolated func artworkURL(path: String, items: [URLQueryItem] = []) -> URL? {
+        guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
+        if let port = comps.port, port != 443 { comps.port = 4535 }
+        var rel = path
+        if rel.hasPrefix("/artwork/") { rel.removeFirst("/artwork/".count) }
+        while rel.hasPrefix("/") { rel.removeFirst() }
+        comps.path = "/artwork/" + rel
+        comps.percentEncodedQuery = Self.encodeQuery(authItems() + items)
+        return comps.url
+    }
+
     private nonisolated func endpointURL(_ endpoint: String) -> URL {
         baseURL.appendingPathComponent("rest").appendingPathComponent(endpoint)
     }
