@@ -94,10 +94,16 @@ struct FullPlayerView: View {
 
                             // Legibility veil for Lyrics and Queue so text stays crisp over bright covers
                             if ui.playerPanel != .artwork {
-                                Rectangle()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay(Color.black.opacity(0.45))
-                                    .transition(.opacity.animation(.easeInOut(duration: 0.3)))
+                                if LivingBackgroundSettings.shared.isOn(for: .queue) {
+                                    // Let the living colors show through behind the queue and lyrics.
+                                    Color.black.opacity(0.30)
+                                        .transition(.opacity.animation(.easeInOut(duration: 0.3)))
+                                } else {
+                                    Rectangle()
+                                        .fill(.ultraThinMaterial)
+                                        .overlay(Color.black.opacity(0.45))
+                                        .transition(.opacity.animation(.easeInOut(duration: 0.3)))
+                                }
                             }
                         }
                         .ignoresSafeArea()

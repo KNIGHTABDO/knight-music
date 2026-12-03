@@ -99,7 +99,7 @@ struct HomeView: View {
             .padding(.vertical, 16)
         }
         .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
+        .livingBackground(.home)
         .navigationTitle(app.activeAccount?.name ?? "Home")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {

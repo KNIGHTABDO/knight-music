@@ -116,7 +116,7 @@ struct SearchView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
+        .livingBackground(.search)
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, prompt: source == .youTube ? "Search YouTube Music" : "Artists, Albums, Songs and More")

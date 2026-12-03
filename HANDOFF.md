@@ -1,4 +1,4 @@
-# Handoff (2026-12-03): Phase 0 done, next is Phase 1 (living background)
+# Handoff (2026-12-03): Phases 0 and 1 done, next is Phase 2 (agy brain)
 
 ## Read first
 - **The plan:** `docs/PLAN-ORFEO-ALIVE-ARTWORK-KNIGHT-AI.md`. It is the single source of truth. APPROVED 2026-12-03.
@@ -25,8 +25,26 @@
 - Not done: a new Orfeo app icon (small design task; needs the user to pick, so leave it for when they're back).
 - Known: the `settings` shot in `scripts/screens.sh` shows the home screen (demo route doesn't open Settings). Harmless.
 
-## Next: Phase 1, the living background
-See the plan's "Phase 1" section. Recipe: `art/orfeo-concepts/breathe/index.html`.
+## Phase 1 (living background): DONE 2026-12-03
+- Branch `phase1/living-background`, merged to main. CI green.
+- Code: `Orfeo/UI/Background/` (LivingBackground, LivingField, GrainTexture, LowPowerMonitor, CPUSampler),
+  `Orfeo/Core/Theme/CoverPalette.swift` (5 colors, cached in GRDB table `coverPalette`, migration v6),
+  `Orfeo/Core/Customization/LivingBackgroundSettings.swift`, `Orfeo/UI/Settings/BackgroundSettingsView.swift`.
+- Use it on a screen: `.livingBackground(.home)` or `.livingBackground(.album, source: .cover(albumId:coverArt:))`.
+- Defaults I chose (the user can change them in Settings › Background):
+  - On for all screens. Intensity Normal, Speed Normal.
+  - Queue and lyrics share the player surface; the "Queue & Lyrics" toggle swaps the heavy blur veil for a light 30 % black veil.
+  - Album pages use their own cover. Home and Search follow the playing song; plain background when nothing plays.
+  - Content screens use a darker field (dim × 0.62) than the player, so red accent text stays readable.
+  - Light mode: pale, airy colors. "Follow Light Appearance" off = plain background in light mode.
+  - Freezes when paused, in Low Power Mode, with Reduce Motion, in the background, and behind the full player.
+  - 5x5 MeshGradient grid (not 4x4): smoother blobs.
+  - Animated artwork still wins on the player when an album has one.
+- DEBUG builds log `CPU x%` every 10 s (category ui). Target < 3 % on the player. Not measured on a device yet.
+- Not done: background keys are not in the backup snapshot (small, optional).
+
+## Next: Phase 2, the agy brain
+See the plan's "Phase 2" section. agy facts are below (model `gemini-4-hydrogen-medium`, stream-json + resume work → Route A, `orfeo-brain`).
 
 ## Facts from earlier sessions
 - agy signed in, model `gemini-4-hydrogen-medium`; stream-json + `--conversation` resume work. Route A = `orfeo-brain` service.
