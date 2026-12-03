@@ -1,0 +1,10 @@
+{
+  "recorded_at": "2026-11-17T10:28:01.025891+00:00",
+  "is_error": false,
+  "subtype": "success",
+  "actual_models": [
+    "claude-haiku-5-5",
+    "claude-fable-5-2"
+  ],
+  "permission_denials_count": 2
+}

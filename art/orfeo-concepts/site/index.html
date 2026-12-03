@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orfeo Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday design review, calm and dark like the app itself
+   IDEA a gallery shelf of phones, the way the App Store shows screenshots
+   PICTURE each concept's phone mockups, large, in a sideways swipe row
+   COLOUR near-black ground, white ink, the app's red #FA2D48 for picks
+   TYPE Inter Tight 700 for names + Inter for text
+   LAYOUT title and pick on top; one band per concept, phones swipe sideways; phone = same, one phone and a peek */
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f6,#0a0a0c);--ink:light-dark(#111114,#f5f5f7);--soft:light-dark(#5d5d66,#a1a1aa);--line:light-dark(#dcdce2,#232328);--card:light-dark(#ffffff,#141418);--red:#FA2D48}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{padding-top:max(clamp(28px,5vw,64px),env(safe-area-inset-top,0px));padding-bottom:20px}
+h1{font:700 clamp(36px,7vw,52px)/1.05 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.lede{margin:0;max-width:60ch;color:var(--soft);font-size:17px}
+.pick{margin-top:20px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:14px 16px;border:1px solid var(--line);border-radius:18px;background:var(--card);max-width:640px}
+.pick b{color:var(--red)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+nav .row{display:flex;gap:8px;overflow-x:auto;padding:10px max(5vw,16px);max-width:1240px;margin:0 auto;scrollbar-width:none}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:500;font-size:14px;padding:9px 14px;border-radius:999px;border:1px solid var(--line);min-height:40px;display:inline-flex;align-items:center;gap:6px}
+nav a:focus-visible,button:focus-visible,.shot:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+nav a .n{color:var(--soft);font-variant-numeric:tabular-nums}
+section{border-bottom:1px solid var(--line)}
+.head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:6px}
+h2{font:700 clamp(26px,4.4vw,36px)/1.08 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0}
+.num{color:var(--soft);font-weight:600}
+.tag{font-size:13px;font-weight:600;color:#fff;background:var(--red);padding:4px 10px;border-radius:999px;white-space:nowrap}
+.desc{margin:0 0 18px;max-width:62ch;color:var(--soft)}
+.shelf{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px;scrollbar-width:thin}
+figure{flex:none;margin:0;width:min(74vw,320px);scroll-snap-align:start}
+.shot{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in;border-radius:22px;overflow:hidden;line-height:0}
+.shot img{width:100%;height:auto;display:block;background:var(--card)}
+.shot.tall{aspect-ratio:887/1774;background:var(--card)}
+.shot.tall img{height:100%;object-fit:cover;object-position:top}
+figcaption{display:flex;justify-content:space-between;gap:8px;margin-top:10px;font-size:14px;color:var(--soft)}
+figcaption b{color:var(--ink);font-weight:600}
+.ctl{display:flex;gap:8px;margin-top:6px}
+.ctl button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px;cursor:pointer}
+.ctl button:active{transform:scale(.94)}
+footer{color:var(--soft);font-size:14px}
+footer p{margin:0 0 8px;max-width:70ch}
+#lb{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.94);display:none;flex-direction:column;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+#lb.on{display:flex}
+#lb .scroll{overflow:auto;max-height:100%;width:100%;display:flex;justify-content:center}
+#lb img{max-width:min(100%,520px);height:auto;align-self:flex-start;border-radius:18px}
+#lb button{position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:0;background:#2a2a30;color:#fff;font-size:22px;cursor:pointer}
+#lb p{color:#c8c8cf;font-size:14px;margin:10px 0 0}
+@media(prefers-reduced-motion:no-preference){.shot img{transition:transform .25s}.shot:hover img{transform:scale(1.015)}}
+@media(min-width:900px){figure{width:300px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>Orfeo concepts</h1>
+  <p class="lede">Five redesign ideas for Duet. Each one was made from the real app screens, and Liquid Glass stays. Swipe sideways to see every version, tap a phone to see it big.</p>
+  <div class="pick"><span><b>My pick:</b> 4 Glass droplets + 1 Living color as the base.</span><span>Add 3 for personality, 2 and 5 for the player.</span></div>
+</div></header>
+<nav aria-label="Concepts"><div class="row" id="nav"></div></nav>
+<main id="list"></main>
+<footer class="band"><div class="wrap">
+  <p>ChatGPT pictures look like real phones. Stitch pictures are flatter screen drafts.</p>
+  <p>Picture 5 uses made-up lyrics. The "Continue from your other device" banner in some pictures comes from the real app screens.</p>
+</div></footer>
+<div id="lb" role="dialog" aria-modal="true" aria-label="Big picture">
+  <button type="button" id="lbx" aria-label="Close">✕</button>
+  <div class="scroll"><img id="lbi" alt=""></div>
+  <p id="lbc"></p>
+</div>
+<script>
+{
+const C=[
+ {id:'living-color',n:1,name:'Living color',pick:true,d:'The background is a soft, slowly moving blend of colors taken from the album cover. Every song gives the app a new mood.',
+  shots:[['c-1-living-color.jpg','ChatGPT'],['s-1-living-color.jpg','Stitch']]},
+ {id:'moves-with-music',n:2,name:'Moves with the music',d:'Glow and gentle ripples pulse with the beat in the player, so the screen feels alive while a song plays.',
+  shots:[['c-2-moves-with-music.jpg','ChatGPT'],['s-2-moves-with-music.jpg','Stitch']]},
+ {id:'editorial',n:3,name:'Editorial',d:'Big serif titles and full-width covers, like a music magazine. Home reads like a story, not a list.',
+  shots:[['c-3-editorial.jpg','ChatGPT'],['s-3-editorial.jpg','Stitch']]},
+ {id:'glass-droplets',n:4,name:'Glass droplets',pick:true,d:'The play button melts into small glass bubbles for the other controls. The most iOS 26 of the five.',
+  shots:[['c-4-glass-droplets.jpg','ChatGPT'],['s-4-glass-droplets.jpg','Stitch']]},
+ {id:'listening-room',n:5,name:'Listening room',d:'The cover fills the whole screen, lyrics float on top, and all controls sit in one glass pill.',
+  shots:[['c-5-listening-room-a.jpg','ChatGPT, version A'],['c-5-listening-room-b.jpg','ChatGPT, version B'],['s-5-listening-room.jpg','Stitch']]}
+];
+const nav=document.getElementById('nav'),list=document.getElementById('list');
+nav.innerHTML=C.map(c=>`<a href="#${c.id}"><span class="n">${c.n}</span>${c.name}</a>`).join('');
+list.innerHTML=C.map(c=>`<section class="band" id="${c.id}"><div class="wrap">
+ <div class="head"><h2><span class="num">${c.n}</span> ${c.name}</h2>${c.pick?'<span class="tag">My pick</span>':''}</div>
+ <p class="desc">${c.d}</p>
+ <div class="shelf" tabindex="-1">${c.shots.map(([f,l],i)=>`<figure>
+  <button type="button" class="shot${f.startsWith('c-')?'':' tall'}" data-src="img/${f}" data-cap="${c.n} ${c.name}, ${l}" aria-label="Open ${c.name}, ${l}">
+   <img src="img/${f}" alt="${c.name} concept, ${l}" loading="${c.n<3?'eager':'lazy'}" decoding="async"></button>
+  <figcaption><b>${l}</b><span>${i+1} of ${c.shots.length}</span></figcaption></figure>`).join('')}</div>
+ <div class="ctl"><button type="button" data-dir="-1" aria-label="Previous picture">‹</button><button type="button" data-dir="1" aria-label="Next picture">›</button></div>
+</div></section>`).join('');
+const lb=document.getElementById('lb'),lbi=document.getElementById('lbi'),lbc=document.getElementById('lbc');
+let last=null;
+const open=b=>{last=b;lbi.src=b.dataset.src;lbi.alt=b.dataset.cap;lbc.textContent=b.dataset.cap;lb.classList.add('on');lb.querySelector('.scroll').scrollTop=0;document.getElementById('lbx').focus()};
+const close=()=>{lb.classList.remove('on');last&&last.focus()};
+const step=(shelf,dir)=>{const f=shelf.querySelector('figure');const w=f?f.getBoundingClientRect().width+16:300;shelf.scrollBy({left:dir*w,behavior:'smooth'})};
+document.addEventListener('click',e=>{
+ const s=e.target.closest('.shot');if(s){open(s);return}
+ const d=e.target.closest('.ctl button');if(d){step(d.closest('.wrap').querySelector('.shelf'),+d.dataset.dir);return}
+ if(lb.classList.contains('on')&&(e.target.id==='lbx'||e.target===lb||e.target.classList.contains('scroll')))close();
+});
+document.addEventListener('keydown',e=>{
+ if(lb.classList.contains('on')){if(e.key==='Escape')close();return}
+ const sh=e.target.closest&&e.target.closest('section')?.querySelector('.shelf');
+ if(sh&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault();step(sh,e.key==='ArrowRight'?1:-1)}
+});
+}
+</script>
+</body>
+</html>

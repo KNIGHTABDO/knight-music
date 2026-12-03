@@ -1,0 +1,10 @@
+{
+  "observed_at": "2026-11-17T10:13:29.755901+00:00",
+  "source": "Claude Code assistant records in live task transcripts; content not copied",
+  "actual_model": "claude-haiku-5-5",
+  "sessions": [
+    "49e50ae1-f370-4db9-b9b9-9d4a2e33df07",
+    "a7b25929-d060-464b-9a25-ebfc98bf512e"
+  ],
+  "final_status": "pending"
+}

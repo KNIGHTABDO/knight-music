@@ -1,0 +1,17 @@
+{
+  "scope": "Actual local Streamora VlcVideo.open/close with a gated plugin listener. No native/iOS execution.",
+  "sourceSha256": "ae1b099583fa2d7356f853c1946abc51b650a8e0e70c24f2af5c9e0ff3c6c298",
+  "closed": true,
+  "opened": true,
+  "calls": [
+    "listen:engine",
+    "engineClose",
+    "remove:engine",
+    "listen:remote",
+    "remove:remote",
+    "listen:tracks",
+    "remove:tracks",
+    "engineOpen"
+  ],
+  "openedAfterClosed": true
+}

@@ -1,0 +1,9 @@
+{
+  "checked_at": "2026-11-17T10:41:57.502371+00:00",
+  "command": "gh repo view KNIGHTABDO/knight-music --json visibility,isPrivate,nameWithOwner",
+  "result": {
+    "visibility": "PRIVATE",
+    "isPrivate": true
+  },
+  "scope": "Repository visibility only; distribution of individual IPA copies not determined. No credentials or secret values read."
+}

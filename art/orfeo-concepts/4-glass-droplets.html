@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_stack" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=SF+Pro:wght@100..900&display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100vw;margin:0;padding:0;}body{overscroll-behavior:none;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"secondary-fixed-dim":"#ffb2b8","background":"#131313","outline-variant":"#5d3f3f","on-tertiary-fixed-variant":"#474649","surface-dim":"#131313","primary":"#ffb3b2","on-tertiary":"#303032","on-tertiary-container":"#2a292c","on-error":"#690005","surface-tint":"#ffb3b2","inverse-primary":"#bf002c","inverse-surface":"#e2e2e2","surface-container":"#1f1f1f","on-primary-fixed-variant":"#92001f","on-secondary-fixed-variant":"#8c122f","on-secondary":"#67001d","inverse-on-surface":"#303030","on-secondary-container":"#ff9da6","secondary-fixed":"#ffdadb","tertiary":"#c8c6c8","on-surface":"#e2e2e2","on-primary-container":"#5b0010","primary-fixed-dim":"#ffb3b2","on-background":"#e2e2e2","surface-variant":"#353535","secondary":"#ffb2b8","surface-container-highest":"#353535","surface-container-low":"#1b1b1b","surface-bright":"#393939","surface-container-high":"#2a2a2a","tertiary-fixed-dim":"#c8c6c8","tertiary-fixed":"#e4e2e4","surface-container-lowest":"#0e0e0e","on-secondary-fixed":"#40000f","outline":"#ad8887","error":"#ffb4ab","primary-container":"#ff525e","surface":"#131313","secondary-container":"#901531","on-tertiary-fixed":"#1b1b1d","on-primary":"#680013","on-surface-variant":"#e6bdbc","tertiary-container":"#929092","primary-fixed":"#ffdad9","on-primary-fixed":"#410008","on-error-container":"#ffdad6","error-container":"#93000a"},"borderRadius":{"DEFAULT":"1rem","lg":"2rem","xl":"3rem","full":"9999px"},"spacing":{"space-md":"1rem","gutter":"1rem","space-lg":"1.5rem","margin":"1.25rem","space-xs":"0.25rem","space-xl":"2rem","space-sm":"0.5rem"},"fontFamily":{"body-lg":["SF Pro"],"headline-lg":["SF Pro"],"title-md":["SF Pro"],"label-md":["SF Pro"],"body-md":["SF Pro"],"label-sm":["SF Pro"],"body-sm":["SF Pro"],"headline-sm":["SF Pro"],"title-lg":["SF Pro"],"label-lg":["SF Pro"],"headline-md":["SF Pro"]},"fontSize":{"body-lg":["17px",{"lineHeight":"22px","letterSpacing":"0em","fontWeight":"400"}],"headline-lg":["34px",{"lineHeight":"41px","letterSpacing":"-0.02em","fontWeight":"700"}],"title-md":["17px",{"lineHeight":"22px","letterSpacing":"0em","fontWeight":"600"}],"label-md":["12px",{"lineHeight":"16px","letterSpacing":"0.02em","fontWeight":"500"}],"body-md":["15px",{"lineHeight":"20px","letterSpacing":"0em","fontWeight":"400"}],"label-sm":["11px",{"lineHeight":"13px","letterSpacing":"0.03em","fontWeight":"600"}],"body-sm":["13px",{"lineHeight":"18px","letterSpacing":"0.01em","fontWeight":"400"}],"headline-sm":["22px",{"lineHeight":"28px","letterSpacing":"-0.01em","fontWeight":"700"}],"title-lg":["20px",{"lineHeight":"25px","letterSpacing":"-0.005em","fontWeight":"600"}],"label-lg":["15px",{"lineHeight":"20px","letterSpacing":"0.01em","fontWeight":"600"}],"headline-md":["28px",{"lineHeight":"34px","letterSpacing":"-0.015em","fontWeight":"700"}]}}}};</script></head><body class="bg-surface font-body-md text-on-surface flex flex-col"><header class="fixed top-0 inset-x-0 z-50 pt-safe pointer-events-none"><div class="h-16 px-margin flex items-center justify-between"><div class="flex items-center gap-space-sm pointer-events-auto"><button aria-label="Back" class="w-11 h-11 rounded-full bg-surface-container/60 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.4)] flex items-center justify-center text-on-surface hover:text-primary transition-all" onclick="history.back()"><span class="material-symbols-outlined text-[20px]">arrow_back_ios_new</span></button><h1 class="font-title-md text-title-md text-on-surface truncate">Now Playing</h1></div><div class="flex items-center gap-space-sm pointer-events-auto"><button aria-label="More options" class="w-11 h-11 rounded-full bg-surface-container/60 backdrop-blur-xl shadow-[0_4px_20px_rgba(0,0,0,0.4)] flex items-center justify-center text-on-surface hover:text-primary transition-all"><span class="material-symbols-outlined text-[20px]">more_horiz</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex flex-col relative w-full px-margin pt-16 pb-safe bg-surface min-h-screen"><div class="flex flex-col w-full gap-space-lg pb-space-xl relative">
+<div class="relative w-full flex flex-col items-center">
+<div class="absolute -inset-4 rounded-xl bg-primary-container/15 blur-3xl pointer-events-none"></div>
+<div class="relative w-full aspect-square rounded-lg overflow-hidden shadow-2xl bg-surface-container-lowest">
+<img alt="8-bit lagerfeuer album artwork" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCB0UtDq-CqFakWJ5FZ342MU5V0QOz0HEFaav7EJBvMuON03F4F_inEM4boMJZnDwOOF5-ZcvAyejXNuOmnyQpBaXnNJoziC914m3DozS0ni45szEB48QMewpXkjw2R8UBFsdNNrBACnFi5PXpy7l9kYHX4B1qXc_d2cOT6HqX-rsLEoka5rvM8KSMQ2-eOM-6NtIBM3bMtS84DCac4p7O3uKOU-FIhnXWULuhuteas1K0ysi5bh-81tlAybxD6IA"/>
+</div>
+</div>
+<div class="flex flex-col gap-space-sm w-full">
+<div class="flex items-start justify-between gap-space-md">
+<div class="flex flex-col min-w-0">
+<h2 class="font-headline-sm text-headline-sm text-on-surface truncate">sad robot</h2>
+<p class="font-title-md text-title-md text-primary truncate">pornophonique</p>
+<p class="font-body-sm text-body-sm text-on-surface/70 truncate">8-bit lagerfeuer · 2007</p>
+</div>
+<button aria-label="Favorite track" class="w-11 h-11 rounded-full bg-surface-container/60 backdrop-blur-xl shadow-[0_4px_16px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.2)] flex items-center justify-center text-on-surface/80 hover:text-primary-container active:scale-90 transition-all shrink-0" id="fav-btn">
+<span class="material-symbols-outlined text-[22px]" id="fav-icon">favorite</span>
+</button>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-high/80 text-on-surface/80 font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[14px] text-primary-container">graphic_eq</span>
+        Streaming · MP3 · 248 kbps
+      </span>
+</div>
+</div>
+<div class="flex flex-col gap-space-xs w-full">
+<div class="relative w-full h-6 flex items-center cursor-pointer group" id="scrubber-track">
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full w-[42%] rounded-full bg-primary-container transition-all duration-150" id="scrubber-fill"></div>
+</div>
+<div class="absolute left-[42%] -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-on-surface shadow-md group-hover:scale-125 transition-transform" id="scrubber-thumb"></div>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-on-surface/60">
+<span id="time-elapsed">1:42</span>
+<span id="time-remaining">-2:36</span>
+</div>
+</div>
+<div class="relative flex flex-col items-center w-full pt-space-xs">
+<div class="flex items-center justify-between w-full px-space-xs">
+<button aria-label="Shuffle" class="w-11 h-11 rounded-full bg-surface-container/50 backdrop-blur-xl shadow-[0_4px_16px_rgba(0,0,0,0.4),inset_0_1px_1px_rgba(255,255,255,0.18)] flex items-center justify-center text-on-surface/70 hover:text-on-surface active:scale-90 transition-all" id="shuffle-btn">
+<span class="material-symbols-outlined text-[20px]">shuffle</span>
+</button>
+<button aria-label="Previous track" class="w-12 h-12 rounded-full bg-surface-container/60 backdrop-blur-xl shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.22)] flex items-center justify-center text-on-surface hover:text-primary active:scale-90 transition-all">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">skip_previous</span>
+</button>
+<button aria-label="Play or Pause" class="relative z-10 w-20 h-20 rounded-full bg-surface-container-high/65 backdrop-blur-2xl shadow-[0_10px_32px_rgba(255,82,94,0.28),inset_0_1px_2px_rgba(255,255,255,0.32)] flex items-center justify-center text-on-surface hover:scale-105 active:scale-95 transition-all" id="play-btn">
+<span class="material-symbols-outlined text-[40px]" id="play-icon" style="font-variation-settings: 'FILL' 1;">pause</span>
+</button>
+<button aria-label="Next track" class="w-12 h-12 rounded-full bg-surface-container/60 backdrop-blur-xl shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.22)] flex items-center justify-center text-on-surface hover:text-primary active:scale-90 transition-all">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">skip_next</span>
+</button>
+<button aria-label="Repeat" class="w-11 h-11 rounded-full bg-surface-container/50 backdrop-blur-xl shadow-[0_4px_16px_rgba(0,0,0,0.4),inset_0_1px_1px_rgba(255,255,255,0.18)] flex items-center justify-center text-on-surface/70 hover:text-on-surface active:scale-90 transition-all" id="repeat-btn">
+<span class="material-symbols-outlined text-[20px]">repeat</span>
+</button>
+</div>
+<div class="relative w-full flex flex-col items-center -mt-2 pointer-events-none">
+<svg aria-hidden="true" class="w-64 h-9 text-surface-container-high/55" fill="currentColor" viewbox="0 0 260 36">
+<path d="M130 0 C118 16, 86 18, 46 34 C38 36, 48 36, 56 35 C92 24, 116 20, 130 10 C144 20, 168 24, 204 35 C212 36, 222 36, 214 34 C174 18, 142 16, 130 0 Z"></path>
+<path d="M130 4 C127 16, 127 24, 130 34 C133 24, 133 16, 130 4 Z"></path>
+</svg>
+</div>
+<div class="flex items-center justify-center gap-space-md w-full -mt-1">
+<button aria-label="AirPlay" class="droplet-btn w-12 h-12 rounded-full bg-surface-container/65 backdrop-blur-2xl shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.24)] flex items-center justify-center text-on-surface/80 hover:text-on-surface active:scale-90 transition-all" data-droplet="airplay">
+<span class="material-symbols-outlined text-[20px]">airplay</span>
+</button>
+<button aria-label="Lyrics" class="droplet-btn w-12 h-12 rounded-full bg-surface-container/65 backdrop-blur-2xl shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.24)] flex items-center justify-center text-on-surface/80 hover:text-on-surface active:scale-90 transition-all" data-droplet="lyrics">
+<span class="material-symbols-outlined text-[20px]">lyrics</span>
+</button>
+<button aria-label="Queue" class="droplet-btn w-12 h-12 rounded-full bg-surface-container/65 backdrop-blur-2xl shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_1px_rgba(255,255,255,0.24)] flex items-center justify-center text-on-surface/80 hover:text-on-surface active:scale-90 transition-all" data-droplet="queue">
+<span class="material-symbols-outlined text-[20px]">queue_music</span>
+</button>
+</div>
+<div class="flex items-center justify-between w-full pt-space-lg px-space-sm">
+<button aria-label="Audio settings" class="droplet-btn w-11 h-11 rounded-full bg-surface-container/45 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.16)] flex items-center justify-center text-on-surface/65 hover:text-on-surface active:scale-90 transition-all" data-droplet="settings">
+<span class="material-symbols-outlined text-[19px]">tune</span>
+</button>
+<button aria-label="Collapse player" class="droplet-btn w-11 h-11 rounded-full bg-surface-container/45 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.16)] flex items-center justify-center text-on-surface/65 hover:text-on-surface active:scale-90 transition-all" data-droplet="collapse">
+<span class="material-symbols-outlined text-[20px]">keyboard_arrow_down</span>
+</button>
+<button aria-label="Sleep timer" class="droplet-btn w-11 h-11 rounded-full bg-surface-container/45 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.16)] flex items-center justify-center text-on-surface/65 hover:text-on-surface active:scale-90 transition-all" data-droplet="sleep">
+<span class="material-symbols-outlined text-[19px]">bedtime</span>
+</button>
+</div>
+</div>
+</div>
+<script>
+  (function () {
+    const playBtn = document.getElementById('play-btn');
+    const playIcon = document.getElementById('play-icon');
+    let isPlaying = true;
+
+    playBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playIcon.textContent = isPlaying ? 'pause' : 'play_arrow';
+    });
+
+    const favBtn = document.getElementById('fav-btn');
+    const favIcon = document.getElementById('fav-icon');
+    let isFav = false;
+
+    favBtn.addEventListener('click', () => {
+      isFav = !isFav;
+      favIcon.style.fontVariationSettings = isFav ? "'FILL' 1" : "'FILL' 0";
+      favBtn.classList.toggle('text-primary-container', isFav);
+      favBtn.classList.toggle('text-on-surface/80', !isFav);
+    });
+
+    ['shuffle-btn', 'repeat-btn'].forEach((id) => {
+      const btn = document.getElementById(id);
+      btn.addEventListener('click', () => {
+        btn.classList.toggle('text-primary-container');
+        btn.classList.toggle('text-on-surface/70');
+      });
+    });
+
+    document.querySelectorAll('.droplet-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.classList.toggle('text-primary-container');
+        btn.classList.toggle('bg-primary-container/20');
+      });
+    });
+
+    const track = document.getElementById('scrubber-track');
+    const fill = document.getElementById('scrubber-fill');
+    const thumb = document.getElementById('scrubber-thumb');
+    const elapsedEl = document.getElementById('time-elapsed');
+    const remainingEl = document.getElementById('time-remaining');
+    const totalSeconds = 258;
+
+    const formatTime = (sec) => {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    };
+
+    track.addEventListener('click', (e) => {
+      const rect = track.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const pct = (ratio * 100).toFixed(1) + '%';
+      fill.style.width = pct;
+      thumb.style.left = pct;
+      const elapsed = Math.round(totalSeconds * ratio);
+      elapsedEl.textContent = formatTime(elapsed);
+      remainingEl.textContent = '-' + formatTime(totalSeconds - elapsed);
+    });
+  })();
+</script></main></body></html>

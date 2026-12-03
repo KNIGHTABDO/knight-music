@@ -1,0 +1,1 @@
+{"is_error":true,"report_saved":true,"terminal_reason":"Weekly usage limit during automatic compaction","requested_model":"haiku","actual_models":["claude-haiku-5-5","claude-fable-5-2"],"permission_denials_count":3}

@@ -1,0 +1,9 @@
+{
+  "pid": 1372847,
+  "model_requested": "haiku",
+  "started": "2026-11-17T10:02:33.470434+00:00",
+  "output": "depp-research/haiku-delivery-extensions.md",
+  "command": [
+    "claude"
+  ]
+}
