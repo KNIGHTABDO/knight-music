@@ -1,4 +1,4 @@
-# Handoff (2026-12-03): Phases 0 and 1 done, next is Phase 2 (agy brain)
+# Handoff (2026-12-03): Phases 0-4 done, v2.1.0 released. Next: user judges the showcase
 
 ## Read first
 - **The plan:** `docs/PLAN-ORFEO-ALIVE-ARTWORK-KNIGHT-AI.md`. It is the single source of truth. APPROVED 2026-12-03.
@@ -43,8 +43,17 @@
 - DEBUG builds log `CPU x%` every 10 s (category ui). Target < 3 % on the player. Not measured on a device yet.
 - Not done: background keys are not in the backup snapshot (small, optional).
 
-## Next: Phase 2, the agy brain
-See the plan's "Phase 2" section. agy facts are below (model `gemini-4-hydrogen-medium`, stream-json + resume work → Route A, `orfeo-brain`).
+## Phases 2-4: DONE 2026-12-03 (released as v2.1.0)
+- **Phase 2 (agy brain):** see `docs/handoff-phase2.md`. `orfeo-brain` on port 8650, Funnel :8443 points at it, Hermes still up on 8642, `deploy/switch.sh` rolls back.
+- **Phase 3 (artwork factory):** see `docs/handoff-phase3.md`. `orfeo-artwork` (Node 22, port 4535, SQLite queue, provider ladder). App side: OrfeoArtworkSource + AnimatedArtworkSettingsView.
+- **Phase 4 (Knight director + Colab renderer + showcase):** see `docs/handoff-phase4.md`.
+  - Renders run on Colab T4 High-RAM, batched, driven ONLY by the `colab` CLI (never the website). Local render is opt-in.
+  - Showcase videos are in `art/showcase/` (Billie Jean 8, Brad Sucks 8, netBloc 7).
+- **App icon:** Orfeo Red is the main icon; the other concepts are in the icon gallery.
+
+## Next (when the user is back)
+- The user watches `art/showcase/` and judges it. Autoscan of the whole library stays OFF until they say yes.
+- Then install the factory for good (`server/orfeo-artwork/deploy/install.sh --funnel`) and turn autoscan on.
 
 ## Facts from earlier sessions
 - agy signed in, model `gemini-4-hydrogen-medium`; stream-json + `--conversation` resume work. Route A = `orfeo-brain` service.
