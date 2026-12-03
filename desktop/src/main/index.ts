@@ -4,7 +4,9 @@ import { handleFileProtocol, registerFileProtocolScheme } from './files'
 import { registerIPC } from './ipc'
 import { log } from './log'
 
-app.setName('Knight Music')
+app.setName('Orfeo')
+// Old name on purpose: keeps the existing library, settings and logs (~/.config/Knight Music) after the Orfeo rename.
+app.setPath('userData', join(app.getPath('appData'), 'Knight Music'))
 registerFileProtocolScheme()
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Media keys + MPRIS (XFCE panel, lock screen widgets) come from Chromium's MediaSession integration.
@@ -42,7 +44,7 @@ function createWindow(): void {
     minHeight: 560,
     show: false,
     backgroundColor: '#000000',
-    title: 'Knight Music',
+    title: 'Orfeo',
     icon: join(__dirname, '../../build/icon.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: '#ffffff', height: 44 },

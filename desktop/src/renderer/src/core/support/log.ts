@@ -1,4 +1,4 @@
-/** Mirrors Log.swift: categories, forwarded to the main process log file (~/.config/Knight Music/logs). */
+/** Mirrors Log.swift: categories, forwarded to the main process log file (~/.config/Knight Music/logs, old name kept). */
 export const log = {
   info(message: string, category = 'app'): void {
     console.info(`[${category}] ${message}`)

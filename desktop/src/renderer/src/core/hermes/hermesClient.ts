@@ -136,7 +136,7 @@ export class HermesClient {
     if (!base) throw new HermesError('Server URL is not configured')
     const key = this.apiKey
 
-    const prefixedInput = input.startsWith('[Knight Music] ') ? input : `[Knight Music] ${input}`
+    const prefixedInput = input.startsWith("[Knight Music] ") ? input : `[Knight Music] ${input}`
 
     const payload = {
       model: 'hermes-knight',

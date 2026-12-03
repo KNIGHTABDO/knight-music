@@ -1,5 +1,5 @@
 appId: com.knightabdo.knightmusic
-productName: Knight Music
+productName: Orfeo
 directories:
   output: dist
 files:
@@ -9,7 +9,7 @@ linux:
   target: [AppImage, deb]
   category: AudioVideo
   icon: build/icon.png
-  executableName: knight-music
+  executableName: orfeo
   desktop:
     entry:
-      StartupWMClass: knight-music
+      StartupWMClass: orfeo

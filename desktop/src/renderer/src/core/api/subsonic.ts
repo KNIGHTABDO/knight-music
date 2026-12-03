@@ -397,10 +397,10 @@ async function decode<T>(response: Response, endpoint: string): Promise<T> {
   } catch (e) {
     if (!response.ok) throw new SubsonicError('http', `The server answered with HTTP ${response.status}.`)
     log.error(`${endpoint} decoding failed: ${String(e)}`, 'api')
-    throw new SubsonicError('decoding', 'The server sent a response Knight Music could not understand.')
+    throw new SubsonicError('decoding', 'The server sent a response Orfeo could not understand.')
   }
   const envelope = body['subsonic-response']
-  if (!envelope) throw new SubsonicError('decoding', 'The server sent a response Knight Music could not understand.')
+  if (!envelope) throw new SubsonicError('decoding', 'The server sent a response Orfeo could not understand.')
   if (envelope.status !== 'ok') throw SubsonicError.server(envelope.error?.code ?? 0, envelope.error?.message ?? 'Request failed')
   return envelope as T
 }

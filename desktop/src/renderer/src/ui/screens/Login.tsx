@@ -37,7 +37,7 @@ export function Login() {
     <div className="login drag">
       <form className="login-card glass strong no-drag" onSubmit={submit}>
         <img src="/icon.png" alt="" className="login-icon" />
-        <h1 className="large-title">Knight Music</h1>
+        <h1 className="large-title">Orfeo</h1>
         <p className="secondary">Sign in to your Navidrome server.</p>
         <label>
           <span>Server name</span>

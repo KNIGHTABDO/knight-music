@@ -12,7 +12,7 @@ export function DiagnosticsPage() {
 
   const [copied, setCopied] = useState(false)
   const [logs, setLogs] = useState<string[]>([
-    `[INFO] [app] Knight Music Desktop v0.1.0 started on ${window.km?.platform || 'linux'}`,
+    `[INFO] [app] Orfeo Desktop v0.1.0 started on ${window.km?.platform || 'linux'}`,
     `[INFO] [accounts] Active server: ${account?.name ?? 'None'} (${account?.username ?? '—'})`,
     `[INFO] [api] Active address: ${address ?? 'None'}`,
     `[INFO] [network] Connection state: ${offline ? 'Offline' : 'Online'}`
@@ -20,7 +20,7 @@ export function DiagnosticsPage() {
 
   const exportText = () => {
     return [
-      `Knight Music Desktop Diagnostics`,
+      `Orfeo Desktop Diagnostics`,
       `Version: 0.1.0`,
       `Platform: ${window.km?.platform || 'desktop'}`,
       `Server: ${account?.name ?? 'None'}`,

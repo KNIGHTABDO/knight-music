@@ -118,7 +118,7 @@ export function CustomizePage() {
                   <Music size={22} />
                 </div>
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: 16 }}>Knight Music Theme</div>
+                  <div style={{ fontWeight: 600, fontSize: 16 }}>Orfeo Theme</div>
                   <div style={{ color: 'var(--label-2)', fontSize: 13 }}>Desktop Player</div>
                 </div>
               </div>

@@ -29,13 +29,13 @@ export function AboutPage() {
           >
             <img
               src="./icon.png"
-              alt="Knight Music"
+              alt="Orfeo"
               style={{ width: 64, height: 64, borderRadius: 14, marginBottom: 4 }}
               onError={(e) => {
                 ;(e.target as HTMLElement).style.display = 'none'
               }}
             />
-            <h2 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>Knight Music Desktop</h2>
+            <h2 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>Orfeo Desktop</h2>
             <div style={{ color: 'var(--label-2)', fontSize: 14 }}>
               Version {version} ({platform})
             </div>
@@ -117,7 +117,7 @@ export function AboutPage() {
             </button>
           </div>
           <div className="settings-section-footer">
-            Knight Music checks GitHub releases for desktop updates (.AppImage, .deb).
+            Orfeo checks GitHub releases for desktop updates (.AppImage, .deb).
           </div>
         </div>
 
@@ -126,7 +126,7 @@ export function AboutPage() {
           <div className="settings-section-title">Project</div>
           <div className="settings-group">
             <a
-              href="https://github.com/KNIGHTABDO/knight-music"
+              href="https://github.com/KNIGHTABDO/orfeo"
               target="_blank"
               rel="noreferrer"
               className="settings-row interactive"

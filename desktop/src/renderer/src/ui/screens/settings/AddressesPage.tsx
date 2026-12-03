@@ -206,7 +206,7 @@ export function AddressesPage() {
             })}
           </div>
           <div className="settings-section-footer">
-            Knight Music tries addresses in this order and connects to the first reachable one (e.g. home LAN first, then Tailscale / public domain).
+            Orfeo tries addresses in this order and connects to the first reachable one (e.g. home LAN first, then Tailscale / public domain).
           </div>
         </div>
       </div>

@@ -36,7 +36,7 @@ interface GitHubRelease {
   assets: GitHubAsset[]
 }
 
-const GITHUB_REPO = 'KNIGHTABDO/knight-music'
+const GITHUB_REPO = 'KNIGHTABDO/orfeo'
 const THROTTLE_MS = 6 * 3600 * 1000
 const LAST_CHECK_KEY = 'knight_last_update_check'
 const DISMISSED_KEY = 'dismissedUpdateVersion'

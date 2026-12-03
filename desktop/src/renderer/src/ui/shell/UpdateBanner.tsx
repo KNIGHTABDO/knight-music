@@ -22,7 +22,7 @@ export function UpdateBanner() {
     <div className="update-banner glass capsule interactive" onPointerMove={trackGlassPointer}>
       <div className="update-banner-left">
         <ArrowDownCircle size={18} className="update-banner-icon" />
-        <span className="update-banner-text">Knight Music {release.version} available</span>
+        <span className="update-banner-text">Orfeo {release.version} available</span>
       </div>
       <div className="update-banner-actions">
         <button

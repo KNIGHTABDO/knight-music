@@ -54,7 +54,7 @@ export function Settings() {
                   <User size={26} />
                 </div>
                 <div>
-                  <div className="settings-account-name">{account?.name ?? 'Knight Music'}</div>
+                  <div className="settings-account-name">{account?.name ?? 'Orfeo'}</div>
                   <div className="settings-row-subtitle">Manage servers, addresses, sync…</div>
                 </div>
               </div>
@@ -108,7 +108,7 @@ export function Settings() {
             </div>
           </div>
           <div className="settings-section-footer">
-            When enabled, Knight Music only streams and plays locally downloaded music and cached tracks.
+            When enabled, Orfeo only streams and plays locally downloaded music and cached tracks.
           </div>
         </div>
 
@@ -243,7 +243,7 @@ export function Settings() {
         <div className="settings-section">
           <div className="settings-group">
             <a
-              href="https://github.com/KNIGHTABDO/knight-music"
+              href="https://github.com/KNIGHTABDO/orfeo"
               target="_blank"
               rel="noreferrer"
               className="settings-row interactive"

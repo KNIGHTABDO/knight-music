@@ -1,4 +1,4 @@
-// Facade for Knight Music desktop playback engine:
+// Facade for Orfeo desktop playback engine:
 // Gapless dual-deck Web Audio graph, source resolution, stream caching, ReplayGain,
 // scrobbling, queue persistence, sleep timer, MPRIS MediaSession, and AutoMix integration.
 

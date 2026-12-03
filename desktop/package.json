@@ -1,8 +1,8 @@
 {
-  "name": "knight-music-desktop",
-  "productName": "Knight Music",
+  "name": "orfeo-desktop",
+  "productName": "Orfeo",
   "version": "0.1.0",
-  "description": "Knight Music for Linux: Navidrome client",
+  "description": "Orfeo for Linux: Navidrome client",
   "author": "KNIGHTABDO",
   "license": "MIT",
   "main": "out/main/index.js",
