@@ -149,6 +149,7 @@ struct SettingsView: View {
                     Label("Notifications", systemImage: "bell.badge")
                 }
                 NavigationLink("Playback", destination: PlaybackSettingsView())
+                NavigationLink("Animated Artwork", destination: AnimatedArtworkSettingsView())
                 NavigationLink("Storage", destination: StorageView())
                 NavigationLink("Duplicate Songs", destination: DuplicateSongsView())
                 NavigationLink(destination: HermesSettingsView()) {

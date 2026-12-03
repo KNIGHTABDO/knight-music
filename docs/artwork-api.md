@@ -67,16 +67,6 @@ old fields working (add, don't rename).
 | `POST /albums/<albumId>/redo` | `{"note": "make it rainy"}` | `{"job": Job}` (a new variant, high priority) |
 | `POST /albums/<albumId>/use` | `{"jobId": "…"}` | AlbumArtwork (that variant becomes the published one) |
 
-### Added by Phase 3 (agreed 2026-12-03)
-- Job has a `plan` field: ScenePlan or `null`. Job ids look like `job_<n>`.
-- `PUT /jobs/<jobId>/plan` `{"plan": ScenePlan}`: the brain hands in its own plan. A job waits up to 30 min in
-  `concept` for one, then uses the factory's built-in plan.
-- `POST /jobs/<jobId>/review` `{"ok": true, "reason": "…"}`: hook for the Phase 4 critic.
-- `GET /settings`, `PUT /settings`.
-- `POST /plan` answers from the factory's built-in planner for now.
-- `priority` also takes a number; `source` is free text.
-- Phase 3 keeps the final copy of this file on `phase3/artwork-factory`; if the two differ, theirs wins.
-
 ## Who calls what
 - Knight's brain tools (`server/orfeo-brain/tools/orfeo_tool.py`):
   - `artwork.plan <albumId>` → `POST /plan`
@@ -91,3 +81,35 @@ old fields working (add, don't rename).
   [{"albumId": "3fa2…", "jobId": "job_8f3a…", "album": "Thriller", "artist": "Michael Jackson", "state": "new"}]
   ```
   ````
+
+## Additions by Phase 3 (the real factory, `server/orfeo-artwork`)
+Nothing above was renamed. These are extras:
+
+| Method + path | Body | Answer |
+|---|---|---|
+| `PUT /jobs/<jobId>/plan` | `{"plan": ScenePlan}` | Job. The brain can hand in its own plan while the job is `new`, `concept` or waiting to resume one of them (else 409). Only jobs with `source: "knight"` wait for it: up to `planWaitMinutes` (30) in `concept`, then they use the built-in plan. Other jobs use the built-in plan at once. |
+| `POST /jobs/<jobId>/review` | `{"ok": true, "reason": "…"}` | Job. A hook for the Phase 4 critic: `ok:false` sends the job back to `layers` with the reason as its note, or to `failed` after 3 tries. |
+| `GET /settings` | | `{"autoscan": false, "maxTabs": 3, …}` |
+| `PUT /settings` | any subset of the fields | the new settings (saved to `~/.config/orfeo-artwork/config.json`) |
+| `GET /events?jobId=&limit=` | | `{"events": [{"ts","jobId","level","message"}]}` (a short audit trail) |
+
+- Job ids look like `job_<n>`. Every `/jobs/<jobId>` path also takes the bare number.
+- A Job also carries `plan` (ScenePlan or null), `attempts`, `publishedAt` and `retryAt` (both ISO or null).
+  `retryAt` is when a `retry_later` job runs again (backoff 5, 30, 120 min; `failed` after 3 tries).
+- `files` uses the plain `/artwork/<albumId>/…` paths for the variant the app gets, and `/artwork/<albumId>/v<n>/…`
+  for any other variant (so the Use/Redo cards can preview them).
+- With `autoPublish: false` in settings, a finished job stops in `review` until `POST /jobs/<id>/review` or `/use`.
+- `priority` takes `"high"`/`"normal"` or a number (high = 10, normal = 0). `source` is free text.
+- `POST /plan` answers from the factory's built-in planner: one `gemini-app` video layer (animate the cover itself)
+  plus `code` shader layers (light sweep, dust, a beat pulse for fast albums), coloured from the cover's palette.
+  Phase 4 makes it smarter without changing the shape.
+- Layer providers fall down a ladder when one fails: video `gemini-app → aistudio → flow → code`,
+  stills `aistudio → (chatgpt, if on) → code`. `code` never fails, so a job always ends with something.
+- The app (through Funnel, with Subsonic auth `u`+`t`+`s` or `u`+`p`) may call `GET /health`, `GET /status`,
+  `GET /albums/<id>`, `POST /albums/<id>/redo`, `POST /albums/<id>/use` and the files. Every other endpoint needs
+  localhost, or `Authorization: Bearer <token>` from `~/.config/orfeo-artwork/token` (made on first start).
+  Wrong or missing auth answers 401.
+- Funnel (run once, `deploy/install.sh --funnel` does it):
+  `tailscale funnel --bg --https=443 --set-path /artwork http://127.0.0.1:4535/artwork`.
+  On the LAN the app may use port 4535 directly.
+- `/artwork/<albumId>/square.mp4` returns 404 until a variant is published. It supports HTTP Range requests (AVPlayer needs them), `ETag`/`If-None-Match` and `HEAD`.
