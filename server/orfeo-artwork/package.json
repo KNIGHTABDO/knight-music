@@ -1,0 +1,12 @@
+{
+  "name": "orfeo-artwork",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Orfeo artwork factory: makes animated album artwork in the background and serves it to the app.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning bin/orfeo-artwork.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+  }
+}

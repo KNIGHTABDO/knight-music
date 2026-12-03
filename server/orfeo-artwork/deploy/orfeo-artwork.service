@@ -1,0 +1,21 @@
+[Unit]
+Description=Orfeo artwork factory (animated album covers, port 4535)
+After=network-online.target
+
+[Service]
+# install.sh replaces @DIR@ with the folder that holds bin/orfeo-artwork.mjs.
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning @DIR@/bin/orfeo-artwork.mjs
+Restart=on-failure
+RestartSec=10
+# Gentle on the laptop: the service itself is low priority; ffmpeg also runs under nice 19 + ionice idle.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Shut down cleanly: the service stops its renderer Brave and releases job leases (10 s cap inside).
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

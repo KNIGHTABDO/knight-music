@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<!-- Orfeo scene runtime. The renderer loads a scene, then asks for exact times: __frame(t) draws the output
+     frame at t (seconds) with no clocks or animation timers, so every render is the same. Phase 4 adds effects
+     to EFFECTS without changing the renderer. -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="out"></canvas><script>
+'use strict';
+const out = document.getElementById('out');
+let S = null;                 // the scene
+const media = new Map();      // layer id -> <img> | <video>
+let back;                     // second buffer for the loop crossfade
+
+function loadImage(src) {
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('image ' + src)); i.src = src; });
+}
+function loadVideo(src) {
+  return new Promise((ok, no) => {
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'auto'; v.playsInline = true;
+    v.onloadeddata = () => ok(v); v.onerror = () => no(new Error('video ' + src)); v.src = src;
+  });
+}
+function seek(v, t) {
+  const target = Math.min(Math.max(0, t), Math.max(0, v.duration - 0.04));
+  if (Math.abs(v.currentTime - target) < 0.001 && v.readyState >= 2) return Promise.resolve();
+  return new Promise((ok) => { v.addEventListener('seeked', () => ok(), { once: true }); v.currentTime = target; });
+}
+
+/** Draws a picture scaled to cover the canvas, zoomed by z around the centre and shifted by dx/dy (fractions). */
+function cover(ctx, el, z = 1, dx = 0, dy = 0) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+  const s = Math.max(W / w, H / h) * z;
+  ctx.drawImage(el, (W - w * s) / 2 + dx * W, (H - h * s) / 2 + dy * H, w * s, h * s);
+}
+
+// Seeded random, so particles sit in the same place on every render.
+function rng(seed) { let x = seed >>> 0 || 1; return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296); }
+const TAU = Math.PI * 2;
+
+// Effects: (ctx, t, layer, scene). `t` runs over [0, scene.source). Everything is periodic in scene.loop.
+const EFFECTS = {
+  coverParallax(ctx, t, l, sc) {
+    const p = TAU * t / sc.loop;
+    cover(ctx, media.get('__cover'), sc.zoom * (1.05 + 0.025 * Math.sin(p)), 0.008 * Math.cos(p), 0.006 * Math.sin(p));
+  },
+  lightSweep(ctx, t, l, sc) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, k = (t % sc.loop) / sc.loop;
+    const x = -W + k * 3 * W, g = ctx.createLinearGradient(x, 0, x + W, H);
+    const c = l.params?.color || '#ffffff', a = l.params?.strength ?? 0.15;
+    g.addColorStop(0, 'transparent'); g.addColorStop(0.5, c); g.addColorStop(1, 'transparent');
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+  },
+  particles(ctx, t, l, sc) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, r = rng(7 + (l.params?.seed || 0));
+    ctx.save(); ctx.fillStyle = l.params?.color || '#ffffff';
+    for (let i = 0; i < (l.params?.count || 40); i++) {
+      const x0 = r() * W, y0 = r() * H, laps = 1 + Math.floor(r() * 2), size = 1 + r() * 2.5, ph = r() * TAU;
+      const y = ((y0 - (t / sc.loop) * laps * H) % H + H) % H;
+      ctx.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(ph + TAU * laps * t / sc.loop));
+      ctx.beginPath(); ctx.arc(x0 + 6 * Math.sin(ph + TAU * t / sc.loop), y, size * W / 1080, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  },
+  beatPulse() {},             // handled as a zoom on the base layers, see zoomAt
+  vignette(ctx, t, l) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, g = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.8);
+    g.addColorStop(0, 'transparent'); g.addColorStop(1, `rgba(0,0,0,${l.params?.strength ?? 0.35})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  },
+};
+
+function zoomAt(t) {
+  let z = 1;
+  for (const l of S.layers) if (l.effect === 'beatPulse' && l.params?.bpm) {
+    const beat = (t * l.params.bpm / 60) % 1;
+    z *= 1 + (l.params.strength ?? 0.01) * Math.exp(-beat * 6);
+  }
+  return z;
+}
+
+async function draw(ctx, t) {
+  S.zoom = zoomAt(t);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  cover(ctx, media.get('__cover'), S.zoom);              // the still cover is always underneath
+  for (const l of S.layers) {
+    ctx.save();
+    ctx.globalCompositeOperation = l.blend && l.blend !== 'normal' ? l.blend : 'source-over';
+    ctx.globalAlpha = l.opacity ?? 1;
+    const el = media.get(l.id);
+    if (l.type === 'video') { await seek(el, t % el.duration); cover(ctx, el, S.zoom); }
+    else if (l.type === 'image') {
+      const p = TAU * t / S.loop, drift = l.kind === 'cutout' ? 0.012 : 0.004;
+      cover(ctx, el, S.zoom * (l.kind === 'cutout' ? 1 : 1.03), drift * Math.sin(p), drift * 0.6 * Math.cos(p));
+    } else if (l.type === 'code') (EFFECTS[l.effect] || (() => {}))(ctx, t, l, S);
+    ctx.restore();
+  }
+}
+
+/** scene: {width, height, loop (output seconds), fade (seconds), cover (url), layers:[{id, type, src?, effect?, params?, blend?}]} */
+window.__load = async (scene) => {
+  S = scene; S.source = S.loop + S.fade;
+  out.width = S.width; out.height = S.height;
+  back = document.createElement('canvas'); back.width = S.width; back.height = S.height;
+  media.clear();
+  media.set('__cover', await loadImage(S.cover));
+  for (const l of S.layers) {
+    if (l.type === 'video') media.set(l.id, await loadVideo(l.src));
+    else if (l.type === 'image') media.set(l.id, await loadImage(l.src));
+  }
+  return { ok: true, videos: S.layers.filter((l) => l.type === 'video').map((l) => media.get(l.id).duration) };
+};
+
+/** Output frame at t in [0, loop): the scene at t, crossfaded at the start with the scene at t + loop,
+ *  so the last frame flows into the first. */
+window.__frame = async (t) => {
+  const ctx = out.getContext('2d');
+  await draw(ctx, t);
+  if (S.fade > 0 && t < S.fade) {
+    const b = back.getContext('2d');
+    await draw(b, t + S.loop);
+    ctx.save(); ctx.globalAlpha = 1 - t / S.fade; ctx.drawImage(back, 0, 0); ctx.restore();
+  }
+  await new Promise(requestAnimationFrame);
+  return true;
+};
+</script></body></html>
