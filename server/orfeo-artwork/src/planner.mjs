@@ -93,7 +93,9 @@ export function normalizePlan(plan, albumId) {
     if (mask) out.mask = mask; else delete out.mask;
     return out;
   });
-  const keep = (Array.isArray(plan.keep) ? plan.keep : []).slice(0, 12).map((m, i) => normalizeMask(m, `keep ${i + 1}`)).filter(Boolean);
+  const keep = (Array.isArray(plan.keep) ? plan.keep : []).slice(0, 12).map((m, i) => normalizeMask(m, `keep ${i + 1}`)).filter(Boolean)
+    // A sharp keep edge shows as a box when the layers under it move; always soften it a little.
+    .map((m) => ({ ...m, feather: Math.max(m.feather, 0.02) }));
   const out = { ...plan, albumId, idea: String(plan.idea || '').slice(0, 500), layers, keep };
   if (plan.seconds !== undefined) out.seconds = num(plan.seconds, 4, 12, 8);
   return out;

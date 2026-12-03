@@ -67,7 +67,8 @@ const PROMPT = (facts, plan, m) => `You are the zero-slop critic for animated al
 cover.jpg = the real album cover. square.mp4 = the animated loop made from it (it repeats forever).
 Album: "${facts.name}" by ${facts.artist}${facts.genre ? ` (${facts.genre})` : ''}.
 The idea was: ${plan.idea || '(none)'}
-Measured: motion ${m.motion}, loop seam ${m.seam}x a normal step (1 = invisible), drift from the cover ${m.drift}.
+Measured exactly (trust these numbers over your impression of the file): motion ${m.motion}, loop seam ${m.seam}x a normal
+step (1 = invisible; below 3 the restart is NOT visible, do not report a seam), drift from the cover ${m.drift}.
 
 Watch square.mp4 from start to end (and imagine it looping), then compare it with cover.jpg. Be strict. Slop is:
 text or logos that warp, wobble, blur, double or change; faces or bodies that change or melt; the art style changing;

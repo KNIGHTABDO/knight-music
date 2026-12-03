@@ -11,7 +11,8 @@ behind the music on the lock screen and in the player (like Apple Music's motion
 - Subtle and alive beats busy. One clear idea that fits the album, done well, is better than five effects.
   Think: what is the one thing in this picture that would move if it were real? (water ripples, a neon sign
   hums, dust floats in a light beam, the sky drifts, the subject breathes). Make that move.
-- Calm: motion is slow and small (a few pixels, a few percent of light). Nothing jumps, strobes or flashes,
+- Calm but clearly visible: slow motion that a viewer notices within two seconds on a phone (a few pixels of
+  movement, 5-15% of light). Too faint to notice is a failure just like too busy. Nothing jumps, strobes or flashes,
   unless the album is a dance record and the move is on the beat.
 - The loop is seamless: every motion repeats a whole number of times per loop (use `cycles`, or `h.TAU * t / loop`).
 - Never add things that do not belong to the picture's world (no random sparkles on a photo of a street, no
@@ -39,7 +40,7 @@ Only one JSON object, no prose around it:
   "idea": "one sentence: what moves and why it fits the album",
   "mood": "two or three words",
   "seconds": 8,
-  "keep": [{"shape": "rect", "x": 0.1, "y": 0.05, "w": 0.8, "h": 0.15, "feather": 0.005}],
+  "keep": [{"shape": "rect", "x": 0.1, "y": 0.05, "w": 0.8, "h": 0.15, "feather": 0.02}],
   "layers": [
     {"id": "water", "kind": "shader", "effect": "ripple", "params": {"amp": 0.004, "wavelength": 0.1},
      "mask": {"shape": "rect", "x": 0, "y": 0.62, "w": 1, "h": 0.38, "feather": 0.02}},

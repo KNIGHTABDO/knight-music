@@ -50,7 +50,12 @@ export async function render(scene, outDir, { signal, onProgress = () => {} } = 
     const s = tab.session;
     const stop = () => s.close();
     signal?.addEventListener('abort', stop, { once: true });
-    await new Promise((r) => setTimeout(r, 500));
+    // Wait until scene.html has run its script (a fixed delay raced the page load under load).
+    for (let i = 0; ; i++) {
+      if (await s.eval(`typeof window.__load === 'function'`, 5_000).catch(() => false)) break;
+      if (i >= 60) throw new Error('the scene page did not load');
+      await new Promise((r) => setTimeout(r, 500));
+    }
     let done = 0;
     for (const [name, [w, h]] of Object.entries(SIZES)) {
       await s.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
