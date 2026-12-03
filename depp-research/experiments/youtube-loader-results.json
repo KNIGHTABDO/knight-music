@@ -1,0 +1,79 @@
+{
+  "source_sha256": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+  "scope": "Actual production serve/probeLength methods and YTStream. AVFoundation request objects and resolver are stubs; Linux HTTP execution, no AVPlayer/iOS.",
+  "cases": [
+    {
+      "fixture": "correct",
+      "result": {
+        "bytesBase64": "MDEyMzQ1Njc4OWFiY2RlZg==",
+        "declaredLength": 16,
+        "outcome": "success",
+        "receivedBytes": 16
+      },
+      "requests": [
+        {
+          "fixture": "/correct",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=4-7"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=8-11"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=12-15"
+        }
+      ]
+    },
+    {
+      "fixture": "wrong-range",
+      "result": {
+        "bytesBase64": "WlpaWlpaWlpaWlpaWlpaWg==",
+        "declaredLength": 16,
+        "outcome": "success",
+        "receivedBytes": 16
+      },
+      "requests": [
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=4-7"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=8-11"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=12-15"
+        }
+      ]
+    },
+    {
+      "fixture": "short200",
+      "result": {
+        "bytesBase64": "MDEyMw==",
+        "declaredLength": 16,
+        "outcome": "success",
+        "receivedBytes": 4
+      },
+      "requests": [
+        {
+          "fixture": "/short200",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/short200",
+          "range": "bytes=4-7"
+        }
+      ]
+    }
+  ]
+}

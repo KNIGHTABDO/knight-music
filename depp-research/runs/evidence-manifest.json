@@ -1,0 +1,54 @@
+{
+  "verified_utc": "2026-11-17T12:00:54.308906+00:00",
+  "source_baseline": "89f802b1e5ba1c20240043ebd8c090067ee6a629",
+  "frontend_baseline": "b5e5b102614912b620b54d0d092d4121d1c2169c",
+  "swift": "Swift version 6.4 (swift-6.4-RELEASE)\nTarget: x86_64-unknown-linux-gnu",
+  "node": "v24.21.0",
+  "checks": [
+    {
+      "result": "youtube-loader-results.json",
+      "source": "/home/knight/Desktop/projects/knight-music/KnightMusic/Core/YouTube/YouTubeResourceLoader.swift",
+      "recorded_sha256": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+      "current_sha256": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+      "matches": true
+    },
+    {
+      "result": "handoff-race-results.json",
+      "source": "/home/knight/Desktop/projects/knight-music/KnightMusic/Core/Playback/PlayerEngine+Playback.swift",
+      "recorded_sha256": "bf694a28ef864e63d310736e454c91cb8955a0824b275900df00f5420c9d6a96",
+      "current_sha256": "bf694a28ef864e63d310736e454c91cb8955a0824b275900df00f5420c9d6a96",
+      "matches": true
+    },
+    {
+      "result": "lyrics-parser-results.json",
+      "source": "/home/knight/Desktop/projects/knight-music/KnightMusic/Core/YouTube/YouTubeLyrics.swift",
+      "recorded_sha256": "93d19629c19d5d0bb960845d4c663466ee81e72825a802235ee45abf6e0bf270",
+      "current_sha256": "93d19629c19d5d0bb960845d4c663466ee81e72825a802235ee45abf6e0bf270",
+      "matches": true
+    },
+    {
+      "result": "duet-web-disposal-results.json",
+      "source": "/home/knight/Desktop/projects/streamora/js/player/vlc.js",
+      "recorded_sha256": "ae1b099583fa2d7356f853c1946abc51b650a8e0e70c24f2af5c9e0ff3c6c298",
+      "current_sha256": "ae1b099583fa2d7356f853c1946abc51b650a8e0e70c24f2af5c9e0ff3c6c298",
+      "matches": true
+    },
+    {
+      "result": "youtube-downloader-results.json",
+      "source": "/home/knight/Desktop/projects/knight-music/KnightMusic/Core/YouTube/YouTubeResourceLoader.swift",
+      "recorded_sha256": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+      "current_sha256": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+      "matches": true
+    },
+    {
+      "result": "youtube-downloader-results.json",
+      "source": "/home/knight/Desktop/projects/knight-music/KnightMusic/Core/YouTube/YouTubeMusic.swift",
+      "recorded_sha256": "39ddd51722cc4d8bb91a71dcff6766e43a1a805dde3cfd43f286423aeb6c60b3",
+      "current_sha256": "39ddd51722cc4d8bb91a71dcff6766e43a1a805dde3cfd43f286423aeb6c60b3",
+      "matches": true
+    }
+  ],
+  "tracked_native_diff_empty": true,
+  "tracked_frontend_diff_empty": true,
+  "scope": "Hashes checked against saved probe inputs; not a re-run of every probe or an iOS build. No implementation fixes."
+}

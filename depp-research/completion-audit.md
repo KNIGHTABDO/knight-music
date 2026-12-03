@@ -1,0 +1,30 @@
+# Completion audit — research and implementation plan
+
+2026-11-17. Completion scope is the user's research/planning objective, including the later authorization to replace unavailable Opus with one GPT-6 Astra high review or lead-only synthesis. It is not implementation, deployment, or a guarantee that no other bug exists.
+
+## Requirement-by-requirement evidence
+
+| Requirement | Current evidence inspected | Finding |
+|---|---|---|
+| Several Luna researchers, separate organized Markdown notes | Initial Duet, downloads/offline and playback reports; later YouTube/background, two-sided frontend, artwork/lyrics and widgets/CarPlay reports linked in README. | Achieved. Separate workstreams and explicit source/runtime limits are retained. |
+| Several Gemini researchers | Two complete server/integrations and product/library reports; CLI run metadata/logs show SUCCESS and requested Gemini model. | Achieved. Lead correction files reject unsupported confidence, sample patches and invented performance numbers. |
+| Several Claude Code Haiku researchers | Bridge and delivery/extensions reports, provenance and terminal logs. Bridge succeeded; delivery saved its substantive full report before quota/compaction failure. | Achieved research output with explicit terminal limitation. No fabricated success; supplemental Luna/lead reviews closed the identified reading gaps. |
+| Lead review of all notes and contradictions | Initial disposition table and dedicated Gemini, bridge, web, delivery, final-depth, recovery and integration reviews; 245-entry ledger covers their IDs and enhancement aliases. | Achieved for the saved research corpus. Findings are accepted, narrowed, duplicated, measured, gated or rejected rather than treated uniformly as proven bugs. |
+| Deeper end-to-end investigation beyond examples | Traces and five actual-source probe families cover range bytes, truncated completion, stale playback intent, frontend disposal and lyrics parsing; broader account/backup/sync/extension/server scenarios have source-backed gates. | Achieved as research. Linux probes do not establish iOS audio, scheduler, memory or deployment behavior. |
+| Online resources and relevant app-engineering practice | Primary Apple/WebKit/OpenSubsonic/Python/RFC/Discord sources in the research notes; Finamp historical design and Amperfy regression comparison, with inference/copyright/measurement limits. | Achieved. These support platform contracts and proposed workloads, not claimed speedups. |
+| Requested senior review and use of its response | Original Opus checks failed on quota. User explicitly authorized one GPT-6 Astra high review. astra-review.md contains the completed 2,000+ word review, actual reading scope and MC-01 through MC-09. Provenance records one invocation and no further rounds. | Achieved under the user's authorized substitution. No Opus consultation is claimed. Billing/remaining Codex quota is not exposed, so no cost estimate is asserted. |
+| Detailed plan ready for later user review | implementation-plan.md incorporates all nine senior recommendations, 21 stable package IDs, product defaults, five end-to-end contracts, six release cuts, exact package scope, dependencies, implementation slices, acceptance, migration/rollout/fallback and compatibility matrix. | Achieved. Proposed product decisions are reviewable starting points, not silently shipped changes or requests blocking the research delivery. |
+| Cover fixes, usability, performance and downloads across the project | Final plan and ledger include playback, YouTube, native/background/import/offline pipeline, Duet, account/query/sync/mutations, large libraries, server/AutoMix, backup/credentials/Discord/updater, artwork/lyrics/config, widgets/recognition/intents/CarPlay, delivery/privacy/accessibility and Hermes. | Achieved planning coverage. Desktop source recovery and external/signed-device unknowns remain explicit implementation gates, not invented defects or completed tests. |
+| Preserve workspace and distinguish plans from shipped work | Native/frontend tracked diffs checked empty; existing untracked work preserved; probes and notes live under depp-research. No app edits, pushes, releases, secret reads, live service mutations or dependencies installed for this research. | Achieved. Implementation remains not started. |
+
+## Validation and strength of evidence
+
+The consolidation validator checks all 245 unique namespaced keys, authoritative review-table coverage, resolving ID/line references, valid package maps, owner/priority/gate presence, final acceptance snapshots, critical BG/OPS/DEEP function targets, canonical duplicate cycles and artifact links. Its receipt is `runs/consolidation-validation.json`. This proves document consistency, not semantic bug fixes or hardware behavior.
+
+Saved probe source hashes are compared with current files in `runs/evidence-manifest.json`; the scope/environment remains explicit. Actual implementation acceptance will require the tests, macOS CI, screenshots, physical-device scheduling/audio/entitlements, deployed frontend/proxy/provider contracts and measured performance defined in the final plan. No green app build or measured optimization is claimed here.
+
+## Senior-review incorporation check
+
+MC-01 is in R0/WP-13a/b; MC-02 in workflow B/WP-06 and migration gates; MC-03 in workflow B/WP-07; MC-04 in workflow C/WP-08/15 and legacy fallback; MC-05 in workflow D and the four-combination compatibility matrix; MC-06 in normal-download and YouTube integrity contracts; MC-07 in Intermission/retention/idle defaults; MC-08 in staged backup/restore and uncertain Hermes outcomes; MC-09 in R0/R1 security/service cuts. The final plan includes a per-item lead resolution table.
+
+The required research outputs and final review-ready plan exist. Remaining work is implementation and user review of the proposed plan, which are explicitly outside this completed research delivery. The historical quota blocker is superseded by the authorized completed Astra review.

@@ -1,0 +1,15 @@
+{
+  "plan": "depp-research/implementation-plan.md",
+  "senior_review_rounds": 1,
+  "entry_count": 245,
+  "work_package_count": 21,
+  "unique_keys": true,
+  "review_lines_contain_ids": true,
+  "authoritative_table_coverage": true,
+  "current_acceptance_snapshots": true,
+  "canonical_graph_checked": true,
+  "relative_artifact_links_checked": 68,
+  "missing_relative_artifact_links": [],
+  "errors": [],
+  "scope": "Documentation structure only, not implementation correctness or iOS/device validation"
+}

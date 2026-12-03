@@ -1,4 +1,4 @@
-name: KnightMusic
+name: Orfeo
 options:
   bundleIdPrefix: com.knightabdo
   deploymentTarget:
@@ -26,26 +26,26 @@ packages:
     from: "12.8.0"
 
 targets:
-  KnightMusic:
+  Orfeo:
     type: application
     platform: iOS
     scheme:
       testTargets:
-        - KnightMusicUITests
+        - OrfeoUITests
     sources:
-      - path: KnightMusic
-      - path: KnightMusicWidgets/Shared
+      - path: Orfeo
+      - path: OrfeoWidgets/Shared
     dependencies:
-      - target: KnightMusicWidgets
+      - target: OrfeoWidgets
         embed: true
-      - target: KnightMusicBroadcast
+      - target: OrfeoBroadcast
         embed: true
       - package: GRDB
       - package: Nuke
         product: Nuke
       - package: Nuke
         product: NukeUI
-      # Streamora's player (Duet). Dynamic xcframework fetched in CI by scripts/fetch-vlckit.sh; must be embedded.
+      # Streamora's player. Dynamic xcframework fetched in CI by scripts/fetch-vlckit.sh; must be embedded.
       - framework: Vendor/MobileVLCKit.xcframework
         embed: true
         codeSign: true
@@ -66,20 +66,20 @@ targets:
       base:
         OTHER_LDFLAGS: "$(inherited) -ObjC"
         PRODUCT_BUNDLE_IDENTIFIER: com.knightabdo.knightmusic
-        PRODUCT_NAME: KnightMusic
+        PRODUCT_NAME: Orfeo
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Icon-KnightRed Icon-DuetSplit Icon-DuetMane Icon-DuetDiscs Icon-DuetCurtain Icon-DuetFilmNote Icon-DuetCozy Icon-DuetMonogram Icon-DuetTicket Icon-DuetReelEye Icon-DuetBalance Icon-DuetNeon Icon-Neon Icon-Zellige Icon-Vinyl Icon-Emerald Icon-Chrome Icon-Synthwave Icon-Sahara Icon-Pixel Icon-Origami Icon-Cassette Icon-Golden Icon-Phantom"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: KnightMusic/Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: KnightMusic/Resources/KnightMusic.entitlements
+        INFOPLIST_FILE: Orfeo/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Orfeo/Resources/Orfeo.entitlements
         # CarPlay needs Apple's managed carplay-audio entitlement; only the simulator (and a paid, approved account) can carry it.
-        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": KnightMusic/Resources/KnightMusic-CarPlay.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Orfeo/Resources/Orfeo-CarPlay.entitlements
     info:
-      path: KnightMusic/Resources/Info.plist
+      path: Orfeo/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Duet
+        CFBundleDisplayName: Orfeo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
@@ -89,7 +89,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.knightabdo.knightmusic.item
-            UTTypeDescription: Knight Music Item
+            UTTypeDescription: Orfeo Item
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification: {}
         LSRequiresIPhoneOS: true
@@ -107,9 +107,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Knight Music connects to your Navidrome server on your local network.
-        NSMicrophoneUsageDescription: Knight Music uses the microphone to recognize music playing around you and for voice requests.
-        NSSpeechRecognitionUsageDescription: Knight Music uses speech recognition to convert your voice into text for Knight AI.
+        NSLocalNetworkUsageDescription: Orfeo connects to your Navidrome server on your local network.
+        NSMicrophoneUsageDescription: Orfeo uses the microphone to recognize music playing around you and for voice requests.
+        NSSpeechRecognitionUsageDescription: Orfeo uses speech recognition to convert your voice into text for Knight AI.
         BGTaskSchedulerPermittedIdentifiers: [com.knightabdo.knightmusic.sync]
         NSUserActivityTypes: [com.knightabdo.knightmusic.browse]
 
@@ -123,69 +123,69 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
 
-  KnightMusicBroadcast:
+  OrfeoBroadcast:
     type: app-extension
     platform: iOS
     sources:
-      - path: KnightMusicBroadcast
-      - path: KnightMusicWidgets/Shared/RecognitionClient.swift
-      - path: KnightMusicWidgets/Shared/RecognizedTrack.swift
+      - path: OrfeoBroadcast
+      - path: OrfeoWidgets/Shared/RecognitionClient.swift
+      - path: OrfeoWidgets/Shared/RecognizedTrack.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.knightabdo.knightmusic.broadcast
-        PRODUCT_NAME: KnightMusicBroadcast
+        PRODUCT_NAME: OrfeoBroadcast
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: KnightMusicBroadcast/Info.plist
-        CODE_SIGN_ENTITLEMENTS: KnightMusicBroadcast/KnightMusicBroadcast.entitlements
+        INFOPLIST_FILE: OrfeoBroadcast/Info.plist
+        CODE_SIGN_ENTITLEMENTS: OrfeoBroadcast/OrfeoBroadcast.entitlements
     info:
-      path: KnightMusicBroadcast/Info.plist
+      path: OrfeoBroadcast/Info.plist
       properties:
-        CFBundleDisplayName: Knight Music
+        CFBundleDisplayName: Orfeo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Knight Music connects to your server on your local network to identify songs.
+        NSLocalNetworkUsageDescription: Orfeo connects to your server on your local network to identify songs.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
 
-  KnightMusicWidgets:
+  OrfeoWidgets:
     type: app-extension
     platform: iOS
     sources:
-      - path: KnightMusicWidgets
+      - path: OrfeoWidgets
       - path: KickLiveWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.knightabdo.knightmusic.widgets
-        PRODUCT_NAME: KnightMusicWidgets
+        PRODUCT_NAME: OrfeoWidgets
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: KnightMusicWidgets/Info.plist
-        CODE_SIGN_ENTITLEMENTS: KnightMusicWidgets/KnightMusicWidgets.entitlements
+        INFOPLIST_FILE: OrfeoWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: OrfeoWidgets/OrfeoWidgets.entitlements
     info:
-      path: KnightMusicWidgets/Info.plist
+      path: OrfeoWidgets/Info.plist
       properties:
-        CFBundleDisplayName: Knight Music
+        CFBundleDisplayName: Orfeo
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSSupportsLiveActivities: true
-        NSMicrophoneUsageDescription: Knight Music uses the microphone to recognize music playing around you.
+        NSMicrophoneUsageDescription: Orfeo uses the microphone to recognize music playing around you.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   # UI audit (CI only, .github/workflows/ui-audit.yml): screenshots, rotation and crawl passes on simulators.
-  KnightMusicUITests:
+  OrfeoUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: KnightMusicUITests
+      - path: OrfeoUITests
     dependencies:
-      - target: KnightMusic
+      - target: Orfeo
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.knightabdo.knightmusic.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: KnightMusic
+        TEST_TARGET_NAME: Orfeo

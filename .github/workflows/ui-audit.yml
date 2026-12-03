@@ -80,7 +80,7 @@ jobs:
       - name: Build for testing
         run: |
           set -o pipefail
-          xcodebuild -project KnightMusic.xcodeproj -scheme KnightMusic -configuration Debug \
+          xcodebuild -project Orfeo.xcodeproj -scheme Orfeo -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/dd -clonedSourcePackagesDirPath build/SourcePackages \
             CODE_SIGNING_ALLOWED=NO build-for-testing > build.log 2>&1 \
@@ -144,7 +144,7 @@ jobs:
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|NOT RUNNING|CRASH" test.log | head -60
           xcrun xcresulttool export attachments --path audit.xcresult --output-path "$OUT/attachments" > /dev/null 2>&1 || true
           xcrun simctl spawn "$UDID" log show --last 90m --predicate 'subsystem == "com.knightabdo.knightmusic"' --style compact > "$OUT/$LABEL-$ORIENTATION-app-log.txt" 2>/dev/null
-          find ~/Library/Logs/DiagnosticReports -name 'KnightMusic*' -newer products.tgz -exec cp {} "$OUT/" \; 2>/dev/null
+          find ~/Library/Logs/DiagnosticReports -name 'Orfeo*' -newer products.tgz -exec cp {} "$OUT/" \; 2>/dev/null
           cp test.log "$OUT/$LABEL-$ORIENTATION-test.log"
           ls "$OUT" | wc -l
           exit 0

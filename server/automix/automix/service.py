@@ -1,4 +1,4 @@
-"""AutoMix service: keeps an analysis of every Navidrome track and serves transition plans to Knight Music.
+"""AutoMix service: keeps an analysis of every Navidrome track and serves transition plans to Orfeo.
 
 - Watches Navidrome's database; new or changed tracks are analysed within seconds of Navidrome indexing them,
   newest first, and any track the app asks about jumps the queue.

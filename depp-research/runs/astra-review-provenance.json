@@ -1,0 +1,19 @@
+{
+  "requested_model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "authorized_by": "User explicitly substituted one-time GPT6Astra high review for unavailable Opus5.5; authorized lead-only fallback if usage would be excessive",
+  "review_task": "/root/astra_final_review",
+  "mode": "One bounded review; no additional model rounds",
+  "packet": "depp-research/briefs/astra-review-packet.md",
+  "packet_characters": 90197,
+  "source_entries": 245,
+  "status": "completed",
+  "billing_usage": "Not exposed by collaboration tool; no cost estimate claimed",
+  "started_utc": "2026-11-17T11:46:25.762480+00:00",
+  "completed_utc": "2026-11-17T12:00:05.558235+00:00",
+  "review_file": "depp-research/astra-review.md",
+  "review_word_count": 2344,
+  "review_rounds": 1,
+  "lead_resolution": "MC-01..MC-09 incorporated in implementation-plan.md",
+  "actual_read_scope": "Complete consolidated packet/draft/five probe results/CLAUDE and four focused review excerpts; no independent production-source reread or raw corpus reread"
+}

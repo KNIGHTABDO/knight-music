@@ -1,0 +1,10 @@
+import fs from 'fs';
+const tid=fs.readFileSync('tab.txt','utf8').trim();
+const t=(await (await fetch('http://127.0.0.1:9333/json')).json()).find(x=>x.id===tid);
+const ws=new WebSocket(t.webSocketDebuggerUrl); let id=0; const pend={};
+const call=(m,p={})=>new Promise(r=>{const i=++id;pend[i]=r;ws.send(JSON.stringify({id:i,method:m,params:p}))});
+ws.onmessage=e=>{const d=JSON.parse(e.data); if(d.id&&pend[d.id]) pend[d.id](d.result)};
+await new Promise(r=>ws.onopen=r);
+const r=await call('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{const v=document.querySelector('video');const b=await (await fetch(v.currentSrc||v.src,{credentials:'include'})).blob();const a=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<a.length;i+=32768)s+=String.fromCharCode(...a.subarray(i,i+32768));return btoa(s)})()`});
+fs.writeFileSync(process.argv[2], Buffer.from(r.result.value,'base64'));
+await fetch('http://127.0.0.1:9333/json/close/'+tid); process.exit(0);

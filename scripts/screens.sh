@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: screens.sh <path/to/KnightMusic.app> <outdir>
+# Usage: screens.sh <path/to/Orfeo.app> <outdir>
 # Boots one iPhone and one iPad simulator, launches the app in demo mode on each screen
 # (launch args: -KMDemo YES -KMScreen <name>) and saves PNG screenshots.
 # Add a screen: append its name to SCREENS and handle it in DebugLaunch.swift.

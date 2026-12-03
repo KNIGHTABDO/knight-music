@@ -1,6 +1,6 @@
-# Knight Music AutoMix service
+# Orfeo AutoMix service
 
-Runs next to Navidrome and gives Knight Music Apple-Music-style AutoMix: beat-matched transitions between songs.
+Runs next to Navidrome and gives Orfeo Apple-Music-style AutoMix: beat-matched transitions between songs.
 
 - **Analysis** (`automix/analyze.py`): beats and downbeats (Beat This!, ISMIR 2024), tempo and steadiness, 8-bar phrase
   grid from structural novelty, per-bar energy / bass / percussiveness, where the music really starts and ends (silence,
@@ -14,7 +14,7 @@ Runs next to Navidrome and gives Knight Music Apple-Music-style AutoMix: beat-ma
     swap on the middle downbeat and A fades over the second half; B then eases back to its own tempo,
   - `crossfade`: phrase-aligned blend with filter sweeps when tempos or grids don't allow beat-matching,
   - `gapless`: continuous albums whose tracks run into each other.
-  The app executes plans sample-accurately (`KnightMusic/Core/AutoMix`, `PlayerEngine+AutoMix.swift`).
+  The app executes plans sample-accurately (`Orfeo/Core/AutoMix`, `PlayerEngine+AutoMix.swift`).
 
 ## API (under `/automix/v1`, Subsonic auth params `u`/`t`/`s` like any Navidrome call)
 
@@ -36,7 +36,7 @@ Reachable at `https://<tailnet host>/automix/...` (Tailscale Funnel path, see `d
 server/automix/deploy/install.sh
 ```
 
-Creates `~/automix/.venv`, copies the code to `~/automix/app`, installs the `knight-automix` systemd unit (low CPU and
+Creates `~/automix/.venv`, copies the code to `~/automix/app`, installs the `orfeo-automix` systemd unit (low CPU and
 IO priority) and the Funnel path.
 
 ## Checking quality

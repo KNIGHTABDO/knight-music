@@ -1,0 +1,7 @@
+{
+  "pid": 1380970,
+  "requested_model": "claude-opus-5-5",
+  "effort": "medium",
+  "started": "2026-11-17T10:43:21.764066+00:00",
+  "purpose": "Check requested reviewer availability after Haiku weekly-limit failure; not full consultation."
+}

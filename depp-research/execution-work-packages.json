@@ -1,0 +1,217 @@
+{
+  "status": "Ready for user review; no implementation",
+  "plan": "depp-research/implementation-plan.md",
+  "review": "depp-research/astra-review.md",
+  "work_packages": {
+    "WP-01": {
+      "priority": "P1 foundation",
+      "dependencies": "No prerequisite",
+      "implementation_slices": [
+        "Add the smallest real test target and injectable seams needed by the five current reproductions; keep controls tied to production modules, not copied algorithms.",
+        "Run those tests in macOS CI and establish redaction before every new event sink.",
+        "Collect launch/search/transfer/playback baselines separately; richer diagnostics/export is a later WP-19 slice."
+      ],
+      "migration_rollout_rollback": "Tests and event scaffolding do not migrate user storage. Revert a faulty diagnostic hook without disabling the reproduced regression gates."
+    },
+    "WP-02": {
+      "priority": "P1 correctness",
+      "dependencies": "WP-01; WP-13a account fence for async actions",
+      "implementation_slices": [
+        "Use one persisted DownloadState contract in LibraryQueries.downloadedSongs and validate app/Siri/CarPlay results.",
+        "Replace unobserved LiveQuery.value sampling with a one-shot load and account-epoch check before play/shuffle.",
+        "Retain existing global smart-playlist error handling; add persistent retry and distinguish server-created/local-refresh-failed to avoid duplicate creation."
+      ],
+      "migration_rollout_rollback": "No storage migration is required for the query spelling fix. Keep complete playlist and full-catalog playback semantics."
+    },
+    "WP-03": {
+      "priority": "P1 correctness",
+      "dependencies": "WP-01 and WP-13a; integrate owner policy as WP-10 lands",
+      "implementation_slices": [
+        "Fence retryCurrentStreamAfterHandoff and old terminal failures by account activation, current queue entry, prepared source and attempt generation.",
+        "Invalidate on replacement/Skip/Clear; read latest desired playback after awaited work instead of replaying captured autoplay.",
+        "Add bounded source-specific recovery coalescing without changing queue ordering, repeat, scrobbling or AutoMix handoff identity."
+      ],
+      "migration_rollout_rollback": "No schema rewrite. A fallback can disable only the new retry policy, never restore stale completion behavior."
+    },
+    "WP-04": {
+      "priority": "P1 byte integrity",
+      "dependencies": "WP-01; coordinate representation changes with WP-05",
+      "implementation_slices": [
+        "Implement strict interval/total/actual-body checks in serve/probeLength and shared downloader validation.",
+        "Use stable representation identifiers/validators where supplied; equal length alone is insufficient. When remint identity cannot be established, rebuild and seek by time.",
+        "Define bounded sequential handling for ignored Range/unknown length or report a truthful recoverable unsupported outcome. Preserve actual server 206/416 behavior."
+      ],
+      "migration_rollout_rollback": "No corrupted response becomes a committed asset. Do not roll back to accepting mismatched ranges; retain the previous valid offline copy."
+    },
+    "WP-05": {
+      "priority": "P1 source ownership; P2 retry tuning",
+      "dependencies": "WP-03/04 and thin account/endpoint revision from WP-13a",
+      "implementation_slices": [
+        "Scope stream caches/coalesced resolution to provider/account/endpoint and conditionally invalidate the failed generation.",
+        "Separate public YouTube from authenticated service and Navidrome recovery; preserve client headers, container and time position.",
+        "Measure bounded expiry/429/5xx/no-progress retry policy and make terminal unavailable outcomes visible."
+      ],
+      "migration_rollout_rollback": "Invalidate old fallback URLs on owner/config changes; preserve valid public-source behavior. No unbounded retry or permanent provider freeze."
+    },
+    "WP-06": {
+      "priority": "P1 storage ownership and preservation",
+      "dependencies": "WP-01 and WP-13a; precedes WP-07 and device-offline portion of WP-08",
+      "implementation_slices": [
+        "Introduce scoped reusable asset identity separately from unique transfer attempts; keep public call sites through owner-aware adapters.",
+        "Journal staging \u2192 validation \u2192 immutable promotion \u2192 DB reference \u2192 safe retirement. Validate normal original/transcoded downloads as well as YouTube helper bytes.",
+        "Migrate verified per-account legacy rows without deleting bytes; preserve and expose ambiguous mappings, postpone destructive sweeps, and rehearse crash/low-space recovery."
+      ],
+      "migration_rollout_rollback": "Version the manifest/schema. Block unsupported old-binary writes; use forward repair or a tested downgrade/export route. A feature flag cannot undo paths/schema, and quarantine must not make the entire verified offline library unusable."
+    },
+    "WP-07": {
+      "priority": "P1 lifecycle; P2 scheduling policy",
+      "dependencies": "WP-06 and tested protected-data/signing assumptions",
+      "implementation_slices": [
+        "Preserve the background session identifier and reattach before queue pumping; unknown ownership is not orphanhood.",
+        "Stage callback files and persist bounded receipts before delegate return; drain UIKit events exactly once without awaiting a future account unlock or full sync.",
+        "Persist classified retries and pause/cancel/delete semantics; compare bounded pre-submission with the three-slot pump under playback load."
+      ],
+      "migration_rollout_rollback": "Keep valid admitted tasks and old usable files across unavailable DB/protected data. Test system termination, lock-after-unlock, reboot-before-unlock, force-quit and manual reopen separately."
+    },
+    "WP-08": {
+      "priority": "P1 durable workflow enhancement",
+      "dependencies": "WP-15b admission contract; WP-06/07 for device-offline chaining, not all of WP-05/09",
+      "implementation_slices": [
+        "Journal full selection, owner, stable IDs and intention before any admission HTTP request; recover lost replies with the same key.",
+        "Version the durable server contract with owner checks, request digest conflict, full/partial/rejected membership and restart-side-effect reconciliation.",
+        "Reconcile library arrivals before scheduling native transfers; keep remote and local stages separately retryable and cancellation-safe, with old-server serial fallback."
+      ],
+      "migration_rollout_rollback": "Server schema/API evolution is additive and capability-gated. Never discard accepted old jobs or promise exactly-once external side effects without reconciliation. Preserve recording/version matching."
+    },
+    "WP-09": {
+      "priority": "P2 workflow and retention",
+      "dependencies": "WP-06/07; WP-08 for imported items",
+      "implementation_slices": [
+        "Model user collection intentions separately from validated shared assets; preserve current media-retention behavior when membership disappears.",
+        "Offer exact item/stage status, partial outcomes, queued reason, retry and separate Pause/Cancel/Remove Local Copy.",
+        "Add optional follow-updated-collection semantics after snapshot downloads are reliable; include best-effort offline metadata/art/lyrics without blocking valid audio."
+      ],
+      "migration_rollout_rollback": "Removing the final relation is not automatic permission to delete retained media. Cleanup is explicit, explains other owners, and never touches another account."
+    },
+    "WP-10": {
+      "priority": "P1 audio ownership",
+      "dependencies": "WP-13a and WP-03 current-intent contract; keep early local fixes independent",
+      "implementation_slices": [
+        "Extend current DuetMedia policy into a small owner/intent/lease coordinator across music, classic/engine/HTML movie and recognition.",
+        "Preserve Intermission and intentional background audio; separate paused remote focus from screen-awake need and visible world.",
+        "Route activation, interruption/reset/route recovery, remotes and Now Playing through the current owner with no unconditional reactivation."
+      ],
+      "migration_rollout_rollback": "No storage migration. Preserve existing settings and current defaults; keep backend-specific features. Integrate one backend at a time against the same state-machine contract."
+    },
+    "WP-11": {
+      "priority": "P1 trust/session correctness; P2 contract refinements",
+      "dependencies": "WP-01 for immediate fixes; WP-10 for negotiated ownership integration",
+      "implementation_slices": [
+        "Ship numeric/origin checks, classic modal teardown and frontend after-await disposal guards as small independent changes.",
+        "Add page/open IDs, capability negotiation and explicit old/new native \u00d7 old/new frontend compatibility tests, including absent optional fields and delayed legacy close.",
+        "Stage protocol rollout with actual deployment identifiers; retain separate app-version suppression, provider URL/auth redirect policy and bounded dialogs/posters/events."
+      ],
+      "migration_rollout_rollback": "Support documented legacy serialized behavior or pin a compatible frontend; never assign an unscoped old close to the current new session. Test rollback combinations before deployment."
+    },
+    "WP-12": {
+      "priority": "P2 usability and persistence; measured tuning later",
+      "dependencies": "WP-10/11 for owner/session-dependent behavior; visible UI can be a separate compatible slice",
+      "implementation_slices": [
+        "Expose a labeled Music/Movies route and current world, with gestures retained and correct scene/CarPlay role selection.",
+        "Reconcile per-element HTML audibility and final native progress; persist local fallback before JS suspension/close.",
+        "Verify loading/offline/web-process/rotation/subtitle recovery, then measure paused/hidden event cadence, idle lease and optional preload."
+      ],
+      "migration_rollout_rollback": "Progress storage needs version/source identity and conflict handling. Preserve existing resume points and valid subtitle/audio-track behavior during rollout."
+    },
+    "WP-13": {
+      "priority": "P1 account/query foundation; P2 sync/mutations",
+      "dependencies": "WP-13a first after WP-01; later slices consume it without a global app rewrite",
+      "implementation_slices": [
+        "13a: stable account ID + activation epoch + endpoint revision; atomic AccountStore/AppModel/resolver update and final-usable-address guard.",
+        "13b: explicit LiveQuery subscriber lifetime/coalescer ownership and account fences, including A\u2192B\u2192A; cancelling one subscriber cannot stop another.",
+        "13c/d: stage sync completeness/deletions and revisioned optimistic mutations; verify actual server semantics before adding an offline outbox or mass-deletion rule."
+      ],
+      "migration_rollout_rollback": "Preserve the last valid mirror on partial failure while allowing genuine mass deletions through explicit reconciliation. Retain current public APIs via scoped adapters where feasible."
+    },
+    "WP-14": {
+      "priority": "P2 measured scale; P1 observation isolation pulled to WP-13b",
+      "dependencies": "WP-01 baseline and WP-13b ownership; no dependency on whole app redesign",
+      "implementation_slices": [
+        "Measure actual SQL plans, leading-wildcard search, limit-before-dedup, and detail/menu invalidation with large fixtures.",
+        "Prepare equivalent duplicate normalization and AutoMix render samples off repeated UI work; paginate/window presentation while preserving full playback context.",
+        "Keep original shuffle-off behavior unless explicitly approved otherwise; validate duplicates, undo and search completeness rather than imposing queue/result caps."
+      ],
+      "migration_rollout_rollback": "Any FTS/materialized-key migration needs compatibility fixtures, rebuild/rollback cost and complete candidate semantics. Reject unmeasured speed or memory claims."
+    },
+    "WP-15": {
+      "priority": "P1 HTTP/schema/admission; P2 analysis/performance/operations",
+      "dependencies": "WP-01 fixtures; 15a independent, 15b required by WP-08",
+      "implementation_slices": [
+        "15a: actual-read/socket/body/schema bounds, preserved auth/path guards and explicit endpoint routing; no production attack testing.",
+        "15b: bounded durable owner-scoped queue and admission/status/cancel/retry, subprocess/disk limits and restart reconciliation.",
+        "15c: profile planner/index/showcase and long-media analysis, preserve ranking/EBU R128/global offsets; configure conservative semantic health probes for actual deployment topology."
+      ],
+      "migration_rollout_rollback": "Additive job/schema changes preserve admitted jobs. Retain existing stream range route; cache trimming honors active leases. Resource defaults require actual server measurement."
+    },
+    "WP-16": {
+      "priority": "P1 loss/credential boundaries; P2 recovery UX",
+      "dependencies": "WP-13a owner snapshot; early safety independent of all backup redesign",
+      "implementation_slices": [
+        "16a: owner-captured backup inputs, corrupt/future preservation, verify-before-cleanup and safe Keychain update; remove authenticated Discord artwork requests immediately with a credential-free fallback.",
+        "16b: staged restore journal across files/defaults/Keychain, immutable backup versions when no CAS exists, bounded schema/decompression/path validation and recovery from rollback failure.",
+        "16c/d: scoped socket identity/ACK/backoff/staged token edits, supported-auth migration, updater attempt/success times and device-local dismissal policy; later secret-encryption/conflict UI follows an explicit recovery design."
+      ],
+      "migration_rollout_rollback": "Never overwrite unknown newer backup formats or delete old versions before a replacement is safe. Missing/unavailable secrets are not deletion tombstones. Retain recoverable journals and legacy backups on partial restore or downgrade."
+    },
+    "WP-17": {
+      "priority": "P1 parser bounds; P2 identity/recovery/resource limits; P3 cache tuning",
+      "dependencies": "WP-01 for bounds; WP-13a for account scopes",
+      "implementation_slices": [
+        "17a: checked LRC/offset arithmetic with adversarial fixtures; no broad art rewrite required.",
+        "17b: account/provider media keys, collision-resistant paths, view-generation guards, sorted timing semantics and transient-vs-no-match cache policy.",
+        "17c: bounded media/conversion/config parsing, last-known-good dynamic provider profiles, static fallbacks and measured palette eviction; disclose optional metadata lookups."
+      ],
+      "migration_rollout_rollback": "Refetch disposable legacy art safely without deleting explicit media. Leases govern app-controlled retirement, not OS purge; recover missing cached URLs with static fallback/republication."
+    },
+    "WP-18": {
+      "priority": "P1 stale owner/device feasibility; P2 recognition/intent behavior; P3 bookkeeping",
+      "dependencies": "WP-13a; WP-10 for capture audio; WP-06 for offline availability",
+      "implementation_slices": [
+        "Fence and serialize snapshot/artwork publish/cleanup; reject stale specific Favorites IDs; stop old CarPlay tabs before ready-to-ready replacement and fence awaited actions/rebuilds.",
+        "Use a bounded process-safe recognition result queue with exact event acknowledgment; scope ActivityKit art/dismissal to run/activity and reconcile poster retention.",
+        "Verify signed containers, credentials and cold/locked AppIntent routing, safe broadcast stop/status, deep links and completed-task/weak-item pruning."
+      ],
+      "migration_rollout_rollback": "Do not delete widget/CarPlay features to satisfy stale documentation. Missing entitlement/group support is a truthful supported-install gate; never silently fall back to isolated credentials/results."
+    },
+    "WP-19": {
+      "priority": "P1 redaction/auth architecture gates; P2 release integrity and diagnostics",
+      "dependencies": "Minimal slices accompany WP-01/R0; richer diagnostics later",
+      "implementation_slices": [
+        "Redact before unified log, memory buffer and exported/persistent sinks; use synthetic credentials and bounded protected storage.",
+        "Separate build/publish privilege, record dependency/toolchain/artifact provenance, verify cached assets and expected screenshots, and make same-commit release retry safe.",
+        "Verify installer/source schema and supported Kick/Discord auth migration; later on-demand export/clipboard controls retain useful safe context without promising unsupported integrity enforcement."
+      ],
+      "migration_rollout_rollback": "Do not rotate secrets or publish during research. No public breach inferred from repository URL shape; checksum from the same compromised publisher is not independent authenticity."
+    },
+    "WP-20": {
+      "priority": "P2 cohesive usability; acceptance applies to every changed surface",
+      "dependencies": "Runs across all releases; full visual pass after core state contracts",
+      "implementation_slices": [
+        "Carry explicit loading/empty/offline/partial/uncertain/error outcomes into each changed flow and preserve useful cached content.",
+        "Use semantic scalable type/layout, real iOS26 glass APIs, accessible primary actions, separate row/menu interaction and selected-letter announcements.",
+        "Run end-to-end server setup \u2192 search/play/queue \u2192 offline/leave/reopen \u2192 recovery \u2192 Music/Movies \u2192 account removal, with iPhone/iPad and assistive controls."
+      ],
+      "migration_rollout_rollback": "Retain configured looks, gestures and existing functions. UI snapshots aid review but do not replace device interaction or entitlement/audio/background checks."
+    },
+    "WP-21": {
+      "priority": "P1 truthful terminal state; P2 bounded durable recovery",
+      "dependencies": "WP-01 and WP-13a; richer follow/replay only after external contract verification",
+      "implementation_slices": [
+        "21a: persist partial text and explicit failed/cancelled/disconnected versus completed terminal outcomes; EOF never proves success.",
+        "21b: verify existing status/event replay capability, then reconnect/follow accepted run IDs with deduplication and account/conversation fences.",
+        "21c: expose uncertainty and distinguish Check Status/Reconnect from Start New Run; preserve import/history context and validate dictation integration separately."
+      ],
+      "migration_rollout_rollback": "Preserve conversations and unknown outcomes across migration. If no authoritative status API exists, show uncertainty without rerunning side effects or fabricating completion."
+    }
+  }
+}

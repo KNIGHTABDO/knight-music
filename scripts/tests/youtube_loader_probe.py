@@ -15,8 +15,8 @@ import tempfile
 import threading
 
 root = Path(__file__).resolve().parents[2]
-loader = (root / "KnightMusic/Core/YouTube/YouTubeResourceLoader.swift").read_text()
-music = (root / "KnightMusic/Core/YouTube/YouTubeMusic.swift").read_text()
+loader = (root / "Orfeo/Core/YouTube/YouTubeResourceLoader.swift").read_text()
+music = (root / "Orfeo/Core/YouTube/YouTubeMusic.swift").read_text()
 models = music[music.index("enum YouTubeError:"):music.index("/// YouTube Music over InnerTube:")]
 methods = loader[loader.index("    private func serve("):loader.index("/// Whole-file download")]
 expected = b"0123456789abcdef"

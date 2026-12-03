@@ -4,12 +4,12 @@
 SideStore refuses an install whose entitlements or privacy prompts aren't declared by the source, so
 both are read from the bundle (plus its extensions) instead of being maintained by hand.
 
-usage: make-source.py <Payload/KnightMusic.app> <Duet.ipa> <tag> <notes-file> <out.json>
+usage: make-source.py <Payload/Orfeo.app> <Orfeo.ipa> <tag> <notes-file> <out.json>
 """
 import datetime, glob, json, os, plistlib, re, subprocess, sys
 
-REPO = "KNIGHTABDO/knight-music"
-ENTITLEMENT_FILES = ["KnightMusic/Resources/KnightMusic.entitlements", "KnightMusicWidgets/KnightMusicWidgets.entitlements"]
+REPO = "KNIGHTABDO/orfeo"
+ENTITLEMENT_FILES = ["Orfeo/Resources/Orfeo.entitlements", "OrfeoWidgets/OrfeoWidgets.entitlements"]
 PRIVACY_KEY = re.compile(r"^NS\w+UsageDescription$")
 
 app, ipa, tag, notes_file, out = sys.argv[1:6]
@@ -37,7 +37,7 @@ for path in ENTITLEMENT_FILES:
         with open(path, "rb") as f:
             entitlements.update(plistlib.load(f).keys())
 
-notes = open(notes_file).read().strip() or f"Duet {tag}"
+notes = open(notes_file).read().strip() or f"Orfeo {tag}"
 base = f"https://github.com/{REPO}"
 version = {
     "version": main["CFBundleShortVersionString"],
@@ -49,19 +49,19 @@ version = {
     "minOSVersion": main.get("MinimumOSVersion", "26.0"),
 }
 source = {
-    "name": "Duet",
+    "name": "Orfeo",
     "subtitle": "Music and movies. One app.",
     "sourceURL": f"{base}/releases/latest/download/apps.json",
     "website": "https://streamora-5w5.pages.dev",
-    "iconURL": f"https://raw.githubusercontent.com/{REPO}/main/KnightMusic/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+    "iconURL": f"https://raw.githubusercontent.com/{REPO}/main/Orfeo/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
     "tintColor": "FA2D48",
     "apps": [{
-        "name": "Duet",
+        "name": "Orfeo",
         "bundleIdentifier": main["CFBundleIdentifier"],
         "developerName": "KNIGHTABDO",
         "subtitle": "Music and movies. One app.",
         "localizedDescription": "Your Navidrome music and Streamora movies in one Liquid Glass app. Shake to switch. Offline library, AutoMix, synced lyrics, animated artwork, and a full movie player with VLC.",
-        "iconURL": f"https://raw.githubusercontent.com/{REPO}/main/KnightMusic/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+        "iconURL": f"https://raw.githubusercontent.com/{REPO}/main/Orfeo/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
         "tintColor": "FA2D48",
         "category": "entertainment",
         "versions": [version],

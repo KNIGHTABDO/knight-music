@@ -1,0 +1,12 @@
+{
+  "checked_utc": "2026-11-17T11:03:43.240792+00:00",
+  "requested_model": "claude-opus-5-5",
+  "effort": "medium",
+  "purpose": "Availability only; no engineering review performed",
+  "process_exit_code": 1,
+  "is_error": true,
+  "api_error": "usage_limit_reached",
+  "api_error_status": 429,
+  "model_usage": {},
+  "result": "You've hit your weekly limit \u00b7 resets 8am (Africa/Casablanca)"
+}

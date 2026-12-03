@@ -1,0 +1,10 @@
+{
+  "pid": 1372844,
+  "model_requested": "gemini-3.8-flash-high",
+  "started": "2026-11-17T10:02:33.463705+00:00",
+  "output": "depp-research/gemini-server-integrations.md",
+  "command": [
+    "agy"
+  ],
+  "conversation_id_observed_in_live_process": "ff3648c5-e614-4260-893f-4f674b4d90cb"
+}

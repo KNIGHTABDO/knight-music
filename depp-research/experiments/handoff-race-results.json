@@ -1,0 +1,20 @@
+{
+  "source_sha256": "bf694a28ef864e63d310736e454c91cb8955a0824b275900df00f5420c9d6a96",
+  "scope": "Actual extracted retryCurrentStreamAfterHandoff function. Engine/services stubs and deterministic resolver gate. No AVPlayer/iOS execution.",
+  "cases": [
+    {
+      "activated_song": "A",
+      "autoplay": "true",
+      "latest_user_wants_playing": "false",
+      "retry_result": "true",
+      "scenario": "skip_then_pause"
+    },
+    {
+      "activated_song": "A",
+      "autoplay": "true",
+      "latest_user_wants_playing": "false",
+      "retry_result": "true",
+      "scenario": "clear_playback"
+    }
+  ]
+}

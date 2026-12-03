@@ -1,0 +1,89 @@
+{
+  "production_sources_sha256": {
+    "YouTubeResourceLoader.swift": "7fe977b83ce9649051add6fff4fabcb3c2a51fd41985a99ffcfc3261f208eb64",
+    "YouTubeMusic.swift": "39ddd51722cc4d8bb91a71dcff6766e43a1a805dde3cfd43f286423aeb6c60b3"
+  },
+  "scope": "Actual extracted production downloader and YTStream; only resolver is replaced. Linux FoundationNetworking, no iOS/AVPlayer.",
+  "cases": [
+    {
+      "fixture": "correct",
+      "exit_code": 0,
+      "result": "SUCCESS:MDEyMzQ1Njc4OWFiY2RlZg==",
+      "requests": [
+        {
+          "fixture": "/correct",
+          "range": "bytes=12-15"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=8-11"
+        },
+        {
+          "fixture": "/correct",
+          "range": "bytes=4-7"
+        }
+      ]
+    },
+    {
+      "fixture": "wrong-range",
+      "exit_code": 0,
+      "result": "SUCCESS:WlpaWlpaWlpaWlpaWlpaWg==",
+      "requests": [
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=4-7"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=12-15"
+        },
+        {
+          "fixture": "/wrong-range",
+          "range": "bytes=8-11"
+        }
+      ]
+    },
+    {
+      "fixture": "html",
+      "exit_code": 0,
+      "result": "SUCCESS:PGh0bWw+dXBzdHJlYW0gbG9naW4gcmVxdWlyZWQ8L2h0bWw+",
+      "requests": [
+        {
+          "fixture": "/html",
+          "range": null
+        }
+      ]
+    },
+    {
+      "fixture": "expired",
+      "exit_code": 0,
+      "result": "FAILURE:YouTube Music answered with HTTP 403.",
+      "requests": [
+        {
+          "fixture": "/expired",
+          "range": "bytes=0-3"
+        },
+        {
+          "fixture": "/expired",
+          "range": "bytes=4-7"
+        },
+        {
+          "fixture": "/expired",
+          "range": "bytes=12-15"
+        },
+        {
+          "fixture": "/expired",
+          "range": "bytes=8-11"
+        }
+      ]
+    }
+  ]
+}

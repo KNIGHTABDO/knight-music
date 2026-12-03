@@ -6,7 +6,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAYBACK = ROOT / "KnightMusic/Core/Playback"
+PLAYBACK = ROOT / "Orfeo/Core/Playback"
 
 FIXTURE = r'''
 import Foundation

@@ -12,7 +12,7 @@ import os
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-ASSETS = "KnightMusic/Resources/Assets.xcassets"
+ASSETS = "Orfeo/Resources/Assets.xcassets"
 SIZE = 1024
 SRC = Image.open(f"{ASSETS}/AppIcon.appiconset/AppIcon.png").convert("RGB").resize((SIZE, SIZE))
 LUMA = SRC.convert("L")

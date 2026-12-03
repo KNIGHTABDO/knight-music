@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><body style="margin:0;background:#000">
+<canvas id="c" width="1080" height="1080"></canvas>
+<script>
+// 3 layers: exact cover plate (slow push), WebGL light sweep (screen blend), beat particles. renderFrame(t) is pure in t.
+const C=document.getElementById('c'), g=C.getContext('2d');
+const img=new Image(); img.src='cover.png'; window.ready=new Promise(r=>img.onload=r);
+const gl=document.createElement('canvas'); gl.width=gl.height=540; const G=gl.getContext('webgl',{preserveDrawingBuffer:true});
+const vs=`attribute vec2 p;varying vec2 u;void main(){u=p*.5+.5;gl_Position=vec4(p,0,1);}`;
+const fs=`precision highp float;varying vec2 u;uniform float t;void main(){float L=8.;float ph=fract(t/L);
+ float d=u.x*.8+u.y*.6-(ph*2.4-.4);float s=exp(-d*d*60.);float glow=.25+.25*sin(6.2831*t/L);
+ gl_FragColor=vec4(vec3(1.,.85,.7)*s*.9+vec3(.2,.1,.3)*glow*u.y,1.);}`;
+function sh(t,s){const o=G.createShader(t);G.shaderSource(o,s);G.compileShader(o);return o}
+const P=G.createProgram();G.attachShader(P,sh(G.VERTEX_SHADER,vs));G.attachShader(P,sh(G.FRAGMENT_SHADER,fs));G.linkProgram(P);G.useProgram(P);
+G.bindBuffer(G.ARRAY_BUFFER,G.createBuffer());G.bufferData(G.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),G.STATIC_DRAW);
+const loc=G.getAttribLocation(P,'p');G.enableVertexAttribArray(loc);G.vertexAttribPointer(loc,2,G.FLOAT,false,0,0);const ut=G.getUniformLocation(P,'t');
+const N=80, seeds=[...Array(N)].map((_,i)=>[Math.sin(i*12.9898)*43758.5453%1,Math.sin(i*78.233)*12543.13%1].map(Math.abs));
+window.renderFrame=(t)=>{const L=8, k=Math.sin(2*Math.PI*t/L);
+ g.globalCompositeOperation='source-over'; const s=1.04+.02*k; g.setTransform(s,0,0,s,540*(1-s),540*(1-s)); g.drawImage(img,0,0,1080,1080); g.setTransform(1,0,0,1,0,0);
+ G.uniform1f(ut,t);G.drawArrays(G.TRIANGLE_STRIP,0,4); g.globalCompositeOperation='screen'; g.drawImage(gl,0,0,1080,1080);
+ const beat=Math.pow(1-((t*120/60)%1),3); g.globalCompositeOperation='lighter';
+ for(const [a,b] of seeds){const x=a*1080, y=((b*1080 - t*1080/L*1)%1080+1080)%1080, r=1.5+3*beat*a; g.fillStyle=`rgba(255,220,180,${.25+.5*beat*b})`; g.beginPath(); g.arc(x,y,r,0,7); g.fill();}
+ g.globalCompositeOperation='source-over';};
+</script></body></html>

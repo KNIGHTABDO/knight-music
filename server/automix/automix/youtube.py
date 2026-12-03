@@ -82,7 +82,7 @@ class YouTube:
             if os.path.exists(BIN) and not force and time.time() - self.last_update < 3600:
                 return
             tmp = BIN + ".new"
-            req = urllib.request.Request(RELEASE, headers={"User-Agent": "knight-automix"})
+            req = urllib.request.Request(RELEASE, headers={"User-Agent": "orfeo-automix"})
             with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as f:
                 shutil.copyfileobj(resp, f)
             os.chmod(tmp, 0o755)

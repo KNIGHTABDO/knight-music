@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Orfeo breathing background</title>
+<style>
+/* Only the living background. Colors come from the real cover, read in the page. */
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#art{position:fixed;left:50%;top:44%;width:min(72vw,340px);aspect-ratio:1;transform:translate(-50%,-50%) scale(.96);border-radius:14px;
+  box-shadow:0 30px 80px rgba(0,0,0,.45);opacity:0;transition:opacity .5s,transform .5s;pointer-events:none;object-fit:cover}
+body.cover #art{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.ui{transition:opacity .4s}
+body.clean .ui{opacity:0;pointer-events:none}
+#row{position:fixed;left:0;right:0;bottom:max(22px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:14px}
+#row button{width:54px;height:54px;padding:0;border:0;border-radius:10px;overflow:hidden;background:none;cursor:pointer;
+  box-shadow:0 0 0 1px rgba(255,255,255,.18);transition:box-shadow .3s,transform .3s}
+#row button img{width:100%;height:100%;object-fit:cover;display:block}
+#row button[aria-pressed=true]{box-shadow:0 0 0 2px #fff;transform:scale(1.06)}
+#cv{position:fixed;top:max(16px,env(safe-area-inset-top));right:16px;height:36px;padding:0 14px;border-radius:18px;border:0;
+  background:rgba(255,255,255,.14);color:#fff;font:600 14px/36px -apple-system,system-ui,sans-serif;cursor:pointer}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<img id="art" alt="">
+<button id="cv" class="ui" type="button" aria-pressed="false">Cover</button>
+<div id="row" class="ui" role="group" aria-label="Songs"></div>
+<script>
+{
+const SONGS=[
+ ['img/8bit.jpg','8-bit lagerfeuer, pornophonique'],
+ ['img/netbloc.jpg','Life, the Universe & Everything, netBloc'],
+ ['img/bradsucks.jpg',"I Don't Know What I'm Doing, Brad Sucks"],
+ ['img/polish.jpg','Pushing Through the Pavement, The Polish Ambassador']
+];
+const N=5, FADE=1600;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ---- colors from the cover ---- */
+function hsl(r,g,b){r/=255;g/=255;b/=255;const M=Math.max(r,g,b),m=Math.min(r,g,b),l=(M+m)/2,d=M-m;
+ if(!d)return[0,0,l];const s=d/(1-Math.abs(2*l-1));let h=M===r?((g-b)/d)%6:M===g?(b-r)/d+2:(r-g)/d+4;return[(h*60+360)%360,s,l]}
+function rgb(h,s,l){const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;
+ const[a,b,d]=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];return[a+m,b+m,d+m]}
+function palette(img){
+ const S=56,cv=document.createElement('canvas');cv.width=cv.height=S;
+ const x=cv.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,S,S);
+ const d=x.getImageData(0,0,S,S).data,B=new Map();
+ for(let i=0;i<d.length;i+=4){
+  const[h,s,l]=hsl(d[i],d[i+1],d[i+2]);if(l<.06)continue;
+  const k=s<.16?'g'+Math.round(l*4):Math.round(h/24)+'-'+Math.round(l*3);
+  const e=B.get(k)||{r:0,g:0,b:0,n:0};e.r+=d[i];e.g+=d[i+1];e.b+=d[i+2];e.n++;B.set(k,e);
+ }
+ const cands=[...B.values()].map(e=>{const c=[e.r/e.n,e.g/e.n,e.b/e.n],[h,s,l]=hsl(...c);return{c,h,s,l,w:e.n*(.35+s)}}).sort((a,b)=>b.w-a.w);
+ const pick=[];
+ for(const p of cands){if(pick.length===N)break;
+  if(pick.every(q=>Math.hypot(q.c[0]-p.c[0],q.c[1]-p.c[1],q.c[2]-p.c[2])>46))pick.push(p)}
+ while(pick.length<N){const p=pick[pick.length%Math.max(pick.length,1)]||{h:0,s:0,l:.3};pick.push({...p,l:p.l*.6})}
+ // richer, never washed out, never mud; darkest first (it is the base)
+ return pick.map(p=>({h:p.h,s:Math.min(1,p.s*1.2),l:Math.min(.66,Math.max(.16,p.l))})).sort((a,b)=>a.l-b.l).map(p=>rgb(p.h,p.s,p.l));
+}
+
+/* ---- the moving gradient ---- */
+const cvs=document.getElementById('c'),gl=cvs.getContext('webgl',{antialias:false,alpha:false,premultipliedAlpha:false});
+const FS=`precision highp float;
+uniform vec2 R;uniform float T,BR;uniform vec3 C[5];
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+ vec2 uv=gl_FragCoord.xy/R;float a=R.x/R.y;vec2 p=vec2(uv.x*a,uv.y);
+ p+=.07*vec2(sin(p.y*2.7+T*.11),cos(p.x*2.3-T*.09));      // soft organic warp
+ vec3 col=C[0]*.35;float w=.35;
+ for(int i=1;i<5;i++){float f=float(i);
+  vec2 o=vec2(.5*a+.36*a*sin(T*(.045+f*.011)+f*1.9),.5+.36*cos(T*(.038+f*.009)+f*2.6));
+  float r=.46*(1.+BR*.16*sin(T*.6+f*1.4));               // the breath, about 10 s
+  float d=length(p-o)/r;float k=exp(-d*d*1.5);col+=C[i]*k;w+=k;}
+ col/=w;
+ col*=.80+BR*.05*sin(T*.6);                                 // whole screen inhales a little
+ vec2 v=uv-.5;col*=1.-.45*dot(v,v);                         // gentle vignette
+ col+=(h(gl_FragCoord.xy+fract(T*7.)*91.)-.5)*.035;         // fine grain, no banding
+ gl_FragColor=vec4(col,1.);}`;
+let prog,U={};
+if(gl){
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o};
+ prog=gl.createProgram();
+ gl.attachShader(prog,sh(gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}'));
+ gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ for(const n of['R','T','BR','C'])U[n]=gl.getUniformLocation(prog,n);
+}
+function size(){const k=Math.min(devicePixelRatio||1,2);cvs.width=Math.round(innerWidth*k);cvs.height=Math.round(innerHeight*k);gl&&gl.viewport(0,0,cvs.width,cvs.height)}
+addEventListener('resize',size);size();
+
+let from=null,to=null,cur=new Float32Array(N*3),t0=0,clock=0,last=performance.now();
+const ease=x=>x<.5?2*x*x:1-(-2*x+2)**2/2;
+function frame(now){
+ const dt=Math.min(.1,(now-last)/1000);last=now;clock+=dt*(reduce.matches?.25:1);
+ if(to){const k=from?ease(Math.min(1,(now-t0)/FADE)):1;
+  for(let i=0;i<N;i++)for(let j=0;j<3;j++)cur[i*3+j]=from?from[i][j]+(to[i][j]-from[i][j])*k:to[i][j]}
+ if(gl){gl.uniform2f(U.R,cvs.width,cvs.height);gl.uniform1f(U.T,clock+40);gl.uniform1f(U.BR,reduce.matches?0:1);
+  gl.uniform3fv(U.C,cur);gl.drawArrays(gl.TRIANGLES,0,3)}
+ else document.body.style.background=`radial-gradient(at 30% 30%,rgb(${cur.slice(9,12).map(v=>v*255)}),transparent 60%),radial-gradient(at 70% 75%,rgb(${cur.slice(6,9).map(v=>v*255)}),rgb(${cur.slice(0,3).map(v=>v*255)}))`;
+ requestAnimationFrame(frame);
+}
+
+/* ---- songs ---- */
+const row=document.getElementById('row'),art=document.getElementById('art'),cvb=document.getElementById('cv'),cache={};
+function load(src){return cache[src]||(cache[src]=new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(palette(i));i.onerror=no;i.src=src}))}
+async function pick(n){
+ const[src,name]=SONGS[n];
+ row.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===n));
+ art.src=src;art.alt=name;
+ const p=await load(src);
+ from=to?Array.from({length:N},(_,i)=>[cur[i*3],cur[i*3+1],cur[i*3+2]]):null;to=p;t0=performance.now();
+}
+row.innerHTML=SONGS.map(([s,n],i)=>`<button type="button" data-i="${i}" aria-label="${n}"><img src="${s}" alt=""></button>`).join('');
+row.addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)});
+cvb.addEventListener('click',()=>{const on=document.body.classList.toggle('cover');cvb.setAttribute('aria-pressed',on)});
+cvs.addEventListener('click',()=>document.body.classList.toggle('clean'));
+SONGS.forEach(s=>load(s[0]));
+pick(0).then(()=>requestAnimationFrame(frame));
+}
+</script>
+</body>
+</html>

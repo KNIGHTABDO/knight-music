@@ -1,0 +1,37 @@
+{
+  "source": "KnightMusic/Core/YouTube/YouTubeLyrics.swift",
+  "sha256": "93d19629c19d5d0bb960845d4c663466ee81e72825a802235ee45abf6e0bf270",
+  "scope": "Actual extracted parser; Foundation on Linux; no iOS application test",
+  "results": [
+    {
+      "scenario": "normal",
+      "exit_code": 0,
+      "output": "[{\"start\":83450,\"value\":\"hello\"}]",
+      "diagnostic_first_line": ""
+    },
+    {
+      "scenario": "unordered",
+      "exit_code": 0,
+      "output": "[{\"start\":10000,\"value\":\"later\"},{\"start\":2000,\"value\":\"earlier\"}]",
+      "diagnostic_first_line": ""
+    },
+    {
+      "scenario": "invalid_seconds",
+      "exit_code": 0,
+      "output": "[{\"start\":99000,\"value\":\"invalid\"}]",
+      "diagnostic_first_line": ""
+    },
+    {
+      "scenario": "huge_minutes",
+      "exit_code": -4,
+      "output": "",
+      "diagnostic_first_line": "Swift/IntegerTypes.swift:8859: Fatal error: Double value cannot be converted to Int because the result would be greater than Int.max"
+    },
+    {
+      "scenario": "infinite_minutes",
+      "exit_code": -4,
+      "output": "",
+      "diagnostic_first_line": "Swift/IntegerTypes.swift:8853: Fatal error: Double value cannot be converted to Int because it is either infinite or NaN"
+    }
+  ]
+}
