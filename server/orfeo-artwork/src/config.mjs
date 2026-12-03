@@ -46,6 +46,15 @@ const DEFAULTS = {
   autoPublish: true,             // publish after the built-in checks; false = wait for POST /jobs/<id>/review
   renderFps: 30,
   renderSeconds: 8,              // scene length when no video layer sets it
+
+  // Phase 4: Knight directs. agy is free Gemini (Antigravity) that can look at images and watch videos.
+  agy: path.join(HOME, '.local/bin/agy'),
+  agyModel: 'gemini-4-hydrogen-medium',
+  agyTimeoutMinutes: 10,
+  director: true,                // Knight writes every plan himself (false = template plan / wait for the brain)
+  critic: true,                  // Knight watches each render and sends it back if it is slop
+  criticPassScore: 7,            // 0-10; below this the render is retried (at most MAX_ATTEMPTS tries)
+  extraAlbumsDir: path.join(HOME, '.config/orfeo-artwork/albums'),  // <id>/album.json + cover.jpg, for albums not in Navidrome
 };
 
 function readFile() {
@@ -69,7 +78,7 @@ config.maxTabs = Math.min(4, Math.max(1, config.maxTabs | 0));
 
 /** Settings the API may change at runtime; saved back to config.json. */
 export const MUTABLE = ['autoscan', 'maxTabs', 'pauseOnBattery', 'cpuPausePercent', 'nightPause', 'nightStart',
-  'nightEnd', 'flowMaxCreditsPerLayer', 'flowDailyCreditCap', 'planWaitMinutes', 'chatgpt', 'autoPublish'];
+  'nightEnd', 'flowMaxCreditsPerLayer', 'flowDailyCreditCap', 'planWaitMinutes', 'chatgpt', 'autoPublish', 'director', 'critic', 'criticPassScore'];
 
 export function updateConfig(changes) {
   const saved = readFile();

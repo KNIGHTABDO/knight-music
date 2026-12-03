@@ -65,3 +65,49 @@ export async function meanLuma(image) {
   for (const b of stdout) { sum += b; min = Math.min(min, b); max = Math.max(max, b); }
   return { mean: sum / (stdout.length || 1), range: max - min };
 }
+
+/** Grayscale raw pixels of one frame (image or video at `at` seconds), scaled to w x h. */
+export async function grayFrame(file, w, h, at = 0) {
+  const [cmd, ...pre] = NICE;
+  const seek = at > 0 ? ['-ss', String(at)] : [];
+  const { stdout } = await run(cmd, [...pre, 'ffmpeg', '-v', 'error', ...seek, '-i', file, '-frames:v', '1',
+    '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-f', 'rawvideo', '-'], { encoding: 'buffer', timeout: 60_000 });
+  if (stdout.length < w * h) throw new Error(`could not read a frame of ${path.basename(file)}`);
+  return stdout;
+}
+
+/**
+ * Where the cover sits inside a generated video (video models outpaint 16:9 and zoom a little).
+ * Brute-force match of a small grey cover against the first frame: every square size and offset.
+ * Returns {x, y, w, h} as fractions of the video, plus err = mean abs difference 0..255 (high = redrawn picture).
+ */
+export async function alignVideo(video, cover) {
+  const p = await probe(video);
+  const VW = 160, VH = Math.max(16, Math.round(160 * (p.height || 720) / (p.width || 1280)));
+  const v = await grayFrame(video, VW, VH, 0.1);
+  const CS = 128, c = await grayFrame(cover, CS, CS);
+  let best = { err: Infinity };
+  const minS = Math.round(Math.min(VW, VH) * 0.6), maxS = Math.round(Math.max(VW, VH) * 1.0);
+  for (let s = minS; s <= maxS; s += 2) {
+    // Box-sample the cover to s x s once per size.
+    const cs = new Float32Array(s * s);
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) cs[j * s + i] = c[Math.floor(j * CS / s) * CS + Math.floor(i * CS / s)];
+    for (let oy = Math.min(0, VH - s); oy <= Math.max(0, VH - s); oy += 2) {
+      for (let ox = Math.min(0, VW - s); ox <= Math.max(0, VW - s); ox += 2) {
+        let sum = 0, n = 0;
+        for (let j = 0; j < s; j += 2) {
+          const y = oy + j; if (y < 0 || y >= VH) continue;
+          for (let i = 0; i < s; i += 2) {
+            const x = ox + i; if (x < 0 || x >= VW) continue;
+            sum += Math.abs(cs[j * s + i] - v[y * VW + x]); n++;
+          }
+        }
+        // Need most of the cover visible to trust the match.
+        if (n < (s / 2) * (s / 2) * 0.6) continue;
+        const err = sum / n;
+        if (err < best.err) best = { err, x: ox / VW, y: oy / VH, w: s / VW, h: s / VH };
+      }
+    }
+  }
+  return best;
+}

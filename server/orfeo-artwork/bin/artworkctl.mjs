@@ -33,6 +33,7 @@ switch (cmd) {
   case 'job': out = await call('GET', `/jobs/${enc(args[0])}`); break;
   case 'plan': out = await call('POST', '/plan', { albumId: args[0], note: args[1] || null }); break;
   case 'events': out = await call('GET', `/events${args[0] ? '?jobId=' + enc(args[0]) : ''}`); break;
+  case 'batch': { const note = flag('--note'); out = await call('POST', '/director/batch', { albumIds: args, note, source: 'cli' }); break; }
   case 'review': out = await call('POST', `/jobs/${enc(args[0])}/review`, { ok: args[1] === 'ok', reason: args[2] || null }); break;
   case 'settings':
     if (!args.length) { out = await call('GET', '/settings'); break; }
@@ -41,6 +42,6 @@ switch (cmd) {
       return [k, v === 'true' ? true : v === 'false' ? false : isNaN(Number(v)) ? v : Number(v)];
     })));
     break;
-  default: console.error('commands: status album queue redo use jobs job plan events review settings'); process.exit(2);
+  default: console.error('commands: status album queue batch redo use jobs job plan events review settings'); process.exit(2);
 }
 console.log(JSON.stringify(out, null, 2));

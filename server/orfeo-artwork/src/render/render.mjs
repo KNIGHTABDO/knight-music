@@ -41,7 +41,7 @@ async function startBrave(signal) {
 export async function render(scene, outDir, { signal, onProgress = () => {} } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   const fps = config.renderFps, frames = Math.round(scene.loop * fps);
-  const base = { loop: scene.loop, fade: scene.fade, cover: pathToFileURL(scene.cover).href,
+  const base = { loop: scene.loop, fade: scene.fade, keep: scene.keep || [], cover: pathToFileURL(scene.cover).href,
     layers: scene.layers.map((l) => ({ ...l, src: l.file ? pathToFileURL(l.file).href : undefined })) };
   const brave = await startBrave(signal);
   let tab;
@@ -56,6 +56,7 @@ export async function render(scene, outDir, { signal, onProgress = () => {} } = 
       await s.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
       const info = await s.eval(`__load(${JSON.stringify({ ...base, width: w, height: h })})`, 120_000);
       log.info(`${name}: ${frames} frames`, info);
+      if (info?.errors?.length) throw new Error(`code layer does not compile: ${info.errors.join('; ')}`);
       const tmp = path.join(outDir, `.${name}.tmp.mp4`);
       const enc = encoder(tmp, fps);
       try {

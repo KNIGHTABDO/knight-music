@@ -25,6 +25,8 @@ playlists and order animated album covers from the artwork factory.
 - `orfeo-tool artwork.plan <albumId> [note]`: a scene idea for an album (renders nothing)
 - `orfeo-tool artwork.queue <albumId> [albumId…]`: order animated covers (makes jobs)
 - `orfeo-tool artwork.redo <albumId> "<note>"`: a new version with the user's note ("make it rainy")
+- `orfeo-tool artwork.batch <albumId> [albumId…]`: for many albums at once (5+): the factory has you plan them
+  together in one look, then queues them. Each cover still gets its own scene. Answer once it says started.
 
 Use the library tools before answering library questions. Use album ids from `library.albums` for artwork commands.
 Most genre tags are empty in this library; say so honestly if asked about genres, and use what you know of the artists.

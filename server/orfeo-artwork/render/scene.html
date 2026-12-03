@@ -1,15 +1,21 @@
 <!DOCTYPE html>
 <!-- Orfeo scene runtime. The renderer loads a scene, then asks for exact times: __frame(t) draws the output
-     frame at t (seconds) with no clocks or animation timers, so every render is the same. Phase 4 adds effects
-     to EFFECTS without changing the renderer. -->
-<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
+     frame at t (seconds) with no clocks or animation timers, so every render is the same.
+     Coordinates in masks, keep regions and effect params are fractions of the square cover (0..1), so one
+     plan fits both the square and the tall output. Every effect is periodic in scene.loop. -->
+<html><head><meta charset="utf-8">
+<!-- Knight writes code layers; they may draw, never reach the network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data: blob:; media-src file: blob:; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
 <body><canvas id="out"></canvas><script>
 'use strict';
 const out = document.getElementById('out');
 let S = null;                 // the scene
 const media = new Map();      // layer id -> <img> | <video>
-let back;                     // second buffer for the loop crossfade
+const custom = new Map();     // layer id -> compiled code layer
+let back, scratch, maskC, snap, tiny;   // work canvases
 
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function loadImage(src) {
   return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('image ' + src)); i.src = src; });
 }
@@ -26,49 +32,211 @@ function seek(v, t) {
   return new Promise((ok) => { v.addEventListener('seeked', () => ok(), { once: true }); v.currentTime = target; });
 }
 
-/** Draws a picture scaled to cover the canvas, zoomed by z around the centre and shifted by dx/dy (fractions). */
-function cover(ctx, el, z = 1, dx = 0, dy = 0) {
-  const W = ctx.canvas.width, H = ctx.canvas.height;
-  const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
-  const s = Math.max(W / w, H / h) * z;
-  ctx.drawImage(el, (W - w * s) / 2 + dx * W, (H - h * s) / 2 + dy * H, w * s, h * s);
+/** Where the square cover sits on a canvas: scaled to cover it, zoomed by z, shifted by dx/dy (fractions). */
+function coverRect(W, H, z = 1, dx = 0, dy = 0) {
+  const s = Math.max(W, H) * z;
+  return { x: (W - s) / 2 + dx * W, y: (H - s) / 2 + dy * H, w: s, h: s };
 }
+/** Draws media so its cover part (align = source rect in fractions, default all of it) lands on the cover rect. */
+function cover(ctx, el, z = 1, dx = 0, dy = 0, align = null) {
+  const W = ctx.canvas.width, H = ctx.canvas.height, r = coverRect(W, H, z, dx, dy);
+  const w = el.videoWidth || el.naturalWidth || el.width, h = el.videoHeight || el.naturalHeight || el.height;
+  const a = align || { x: 0, y: 0, w: 1, h: 1 };
+  // Scale so the aligned part fills r; the rest of the media (outpainted margins) fills the tall frame's sides.
+  const sx = r.w / (a.w * w), sy = r.h / (a.h * h);
+  ctx.drawImage(el, r.x - a.x * w * sx, r.y - a.y * h * sy, w * sx, h * sy);
+}
+/** A cover-space point/size to canvas pixels. */
+function P(ctx, x, y) { const r = coverRect(ctx.canvas.width, ctx.canvas.height, S.zoom); return [r.x + x * r.w, r.y + y * r.h, r.w]; }
 
 // Seeded random, so particles sit in the same place on every render.
 function rng(seed) { let x = seed >>> 0 || 1; return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296); }
 const TAU = Math.PI * 2;
+const cyc = (l) => Math.max(1, Math.round(l.params?.cycles || 1));        // whole cycles per loop keep it seamless
+const phase = (t, l) => TAU * cyc(l) * t / S.loop;
+function hexA(c, a) {
+  const m = /^#?([\da-f]{6})$/i.exec(c || '');
+  if (!m) return c || `rgba(255,255,255,${a})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+let underSrc = null;          // the canvas being composed (a masked layer draws on scratch, but reworks this)
+function under() {           // a copy of what is drawn so far, for effects that rework the picture
+  const s = snap.getContext('2d');
+  s.globalCompositeOperation = 'copy'; s.drawImage(underSrc, 0, 0); s.globalCompositeOperation = 'source-over';
+  return snap;
+}
 
-// Effects: (ctx, t, layer, scene). `t` runs over [0, scene.source). Everything is periodic in scene.loop.
+// Effects: (ctx, t, layer). Params documented in director/LAYERS.md; keep that file in step.
 const EFFECTS = {
-  coverParallax(ctx, t, l, sc) {
-    const p = TAU * t / sc.loop;
-    cover(ctx, media.get('__cover'), sc.zoom * (1.05 + 0.025 * Math.sin(p)), 0.008 * Math.cos(p), 0.006 * Math.sin(p));
+  coverParallax(ctx, t, l) {
+    const p = phase(t, l), a = l.params?.amount ?? 1;
+    cover(ctx, media.get('__cover'), S.zoom * (1.05 + 0.025 * a * Math.sin(p)), 0.008 * a * Math.cos(p), 0.006 * a * Math.sin(p));
   },
-  lightSweep(ctx, t, l, sc) {
-    const W = ctx.canvas.width, H = ctx.canvas.height, k = (t % sc.loop) / sc.loop;
+  lightSweep(ctx, t, l) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, k = (cyc(l) * t / S.loop) % 1;
     const x = -W + k * 3 * W, g = ctx.createLinearGradient(x, 0, x + W, H);
-    const c = l.params?.color || '#ffffff', a = l.params?.strength ?? 0.15;
-    g.addColorStop(0, 'transparent'); g.addColorStop(0.5, c); g.addColorStop(1, 'transparent');
-    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+    const a = l.params?.strength ?? 0.15;
+    g.addColorStop(0, 'transparent'); g.addColorStop(0.5, hexA(l.params?.color || '#ffffff', a)); g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   },
-  particles(ctx, t, l, sc) {
-    const W = ctx.canvas.width, H = ctx.canvas.height, r = rng(7 + (l.params?.seed || 0));
-    ctx.save(); ctx.fillStyle = l.params?.color || '#ffffff';
-    for (let i = 0; i < (l.params?.count || 40); i++) {
-      const x0 = r() * W, y0 = r() * H, laps = 1 + Math.floor(r() * 2), size = 1 + r() * 2.5, ph = r() * TAU;
-      const y = ((y0 - (t / sc.loop) * laps * H) % H + H) % H;
-      ctx.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(ph + TAU * laps * t / sc.loop));
-      ctx.beginPath(); ctx.arc(x0 + 6 * Math.sin(ph + TAU * t / sc.loop), y, size * W / 1080, 0, TAU); ctx.fill();
+  particles(ctx, t, l) {   // dust, embers (dir up), snow (dir down), bubbles (ring true)
+    const W = ctx.canvas.width, H = ctx.canvas.height, q = l.params || {}, r = rng(7 + (q.seed || 0));
+    const dir = q.dir === 'down' ? -1 : 1, unit = Math.max(W, H) / 1080;
+    ctx.fillStyle = q.color || '#ffffff'; ctx.strokeStyle = q.color || '#ffffff'; ctx.lineWidth = 1.5 * unit;
+    if (q.glow) { ctx.shadowColor = q.color || '#ffffff'; ctx.shadowBlur = 8 * unit; }
+    for (let i = 0; i < (q.count || 40); i++) {
+      const x0 = r() * W, y0 = r() * H, laps = 1 + Math.floor(r() * 2) * (q.speed || 1), size = ((q.size || 1) + r() * 2.5 * (q.size || 1)), ph = r() * TAU;
+      const y = ((y0 - dir * (t / S.loop) * laps * H) % H + H) % H;
+      ctx.globalAlpha = (q.alpha ?? 1) * (0.25 + 0.35 * (0.5 + 0.5 * Math.sin(ph + TAU * laps * t / S.loop)));
+      ctx.beginPath(); ctx.arc(x0 + 6 * unit * Math.sin(ph + TAU * t / S.loop), y, size * unit, 0, TAU);
+      q.ring ? ctx.stroke() : ctx.fill();
     }
-    ctx.restore();
   },
-  beatPulse() {},             // handled as a zoom on the base layers, see zoomAt
+  beatPulse() {},             // handled as a zoom on the whole picture, see zoomAt
   vignette(ctx, t, l) {
-    const W = ctx.canvas.width, H = ctx.canvas.height, g = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.8);
+    const W = ctx.canvas.width, H = ctx.canvas.height, g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
     g.addColorStop(0, 'transparent'); g.addColorStop(1, `rgba(0,0,0,${l.params?.strength ?? 0.35})`);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   },
+  glow(ctx, t, l) {           // bloom that breathes (or hits on the beat)
+    const q = l.params || {}, u = under(), W = ctx.canvas.width;
+    const k = q.bpm ? Math.exp(-((t * q.bpm / 60) % 1) * 5) : 0.5 + 0.5 * Math.sin(phase(t, l));
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha *= (q.strength ?? 0.35) * (0.4 + 0.6 * k);
+    ctx.filter = `blur(${(q.blur ?? 0.02) * W}px) brightness(${q.brightness ?? 1.2})`;
+    ctx.drawImage(u, 0, 0); ctx.filter = 'none';
+  },
+  rain(ctx, t, l) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, q = l.params || {}, r = rng(11 + (q.seed || 0));
+    const ang = (q.angle ?? 10) * Math.PI / 180, len = (q.length ?? 0.05) * H, sp = Math.max(1, Math.round(q.speed || 3));
+    ctx.strokeStyle = q.color || 'rgba(220,230,255,0.5)'; ctx.lineWidth = (q.width ?? 1.2) * W / 1080;
+    ctx.beginPath();
+    for (let i = 0; i < (q.count || 120); i++) {
+      const x0 = r() * (W + H * Math.tan(ang)), y0 = r() * H, laps = sp + Math.floor(r() * 2);
+      const y = (y0 + (t / S.loop) * laps * (H + len)) % (H + len) - len, x = x0 - y * Math.tan(ang);
+      ctx.moveTo(x, y); ctx.lineTo(x - len * Math.sin(ang), y + len * Math.cos(ang));
+    }
+    ctx.stroke();
+  },
+  stars(ctx, t, l) {          // twinkling points with a soft cross
+    const q = l.params || {}, r = rng(23 + (q.seed || 0)), W = ctx.canvas.width, H = ctx.canvas.height, unit = Math.max(W, H) / 1080;
+    ctx.fillStyle = q.color || '#ffffff'; ctx.shadowColor = q.color || '#ffffff'; ctx.shadowBlur = 6 * unit;
+    for (let i = 0; i < (q.count || 30); i++) {
+      const [x, y] = q.area ? P(ctx, q.area[0] + r() * q.area[2], q.area[1] + r() * q.area[3]) : [r() * W, r() * H];
+      const tw = 0.5 + 0.5 * Math.sin(r() * TAU + TAU * (1 + Math.floor(r() * 3)) * t / S.loop);
+      const s = (q.size ?? 1.6) * unit * (0.6 + r());
+      ctx.globalAlpha = Math.pow(tw, 3);
+      ctx.beginPath(); ctx.arc(x, y, s, 0, TAU); ctx.fill();
+      ctx.fillRect(x - s * 4 * tw, y - 0.3 * unit, s * 8 * tw, 0.6 * unit); ctx.fillRect(x - 0.3 * unit, y - s * 4 * tw, 0.6 * unit, s * 8 * tw);
+    }
+  },
+  ripple(ctx, t, l) {         // water / heat shimmer: strips of the picture slide on a travelling wave
+    const q = l.params || {}, u = under(), W = ctx.canvas.width, H = ctx.canvas.height;
+    const amp = (q.amp ?? 0.004) * W, wl = (q.wavelength ?? 0.08) * W, p = phase(t, l), band = Math.max(2, Math.round(H / 270));
+    if (q.axis === 'y') {
+      for (let x = 0; x < W; x += band) ctx.drawImage(u, x, 0, band, H, x, amp * Math.sin(TAU * x / wl - p), band, H);
+    } else {
+      for (let y = 0; y < H; y += band) ctx.drawImage(u, 0, y, W, band, amp * Math.sin(TAU * y / wl - p), y, W, band);
+    }
+  },
+  rays(ctx, t, l) {           // god rays from a point that slowly turn and breathe
+    const q = l.params || {}, [ox, oy, s] = P(ctx, q.x ?? 0.5, q.y ?? -0.1), n = q.count || 7, rr = rng(5 + (q.seed || 0));
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < n; i++) {
+      const base = (q.spread ?? 0.9) * (i / (n - 1 || 1) - 0.5) + (q.angle ?? Math.PI / 2), w = 0.03 + rr() * 0.05;
+      const a = base + 0.05 * Math.sin(phase(t, l) + i * 1.7);
+      const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, s * 1.4);
+      const k = (q.strength ?? 0.18) * (0.5 + 0.5 * Math.sin(phase(t, l) + rr() * TAU));
+      g.addColorStop(0, hexA(q.color || '#fff6d8', k)); g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(ox, oy);
+      ctx.arc(ox, oy, s * 1.4, a - w, a + w); ctx.closePath(); ctx.fill();
+    }
+  },
+  grain(ctx, t, l) {          // film grain, new each frame but the same on every render
+    const q = l.params || {}, f = Math.round(t * 30) % Math.max(1, Math.round(S.loop * 30)), r = rng(101 + f);
+    const tc = tiny.getContext('2d'), img = tc.createImageData(tiny.width, tiny.height);
+    for (let i = 0; i < img.data.length; i += 4) { const v = r() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    tc.putImageData(img, 0, 0);
+    ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha *= q.strength ?? 0.08; ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tiny, 0, 0, ctx.canvas.width, ctx.canvas.height); ctx.imageSmoothingEnabled = true;
+  },
+  breathe(ctx, t, l) {        // the picture's light and colour breathe
+    const q = l.params || {}, u = under(), k = Math.sin(phase(t, l));
+    ctx.filter = `brightness(${1 + (q.brightness ?? 0.05) * k}) saturate(${1 + (q.saturation ?? 0.08) * k}) hue-rotate(${(q.hue ?? 0) * k}deg)`;
+    ctx.drawImage(u, 0, 0); ctx.filter = 'none';
+  },
+  fog(ctx, t, l) {            // soft drifting haze
+    const q = l.params || {}, r = rng(31 + (q.seed || 0)), W = ctx.canvas.width, H = ctx.canvas.height;
+    for (let i = 0; i < (q.count || 6); i++) {
+      const y = (q.y ?? 0.5) + ((q.height ?? 0.6) * (r() - 0.5)), rad = (0.25 + r() * 0.3) * Math.max(W, H), ph = r() * TAU, laps = 1;
+      const x = ((r() + laps * t / S.loop * (q.dir === 'left' ? -1 : 1)) % 1 + 1) % 1 * (W + 2 * rad) - rad;
+      const [, py] = P(ctx, 0, y);
+      const g = ctx.createRadialGradient(x, py, 0, x, py, rad);
+      g.addColorStop(0, hexA(q.color || '#ffffff', (q.strength ?? 0.12) * (0.7 + 0.3 * Math.sin(ph + TAU * t / S.loop))));
+      g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+  },
+  bokeh(ctx, t, l) {
+    const q = l.params || {}, r = rng(41 + (q.seed || 0)), W = ctx.canvas.width, H = ctx.canvas.height, cols = [].concat(q.colors || q.color || '#ffd9a0');
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < (q.count || 14); i++) {
+      const rad = (q.size ?? 0.05) * W * (0.5 + r()), ph = r() * TAU, x = r() * W + 0.03 * W * Math.sin(ph + TAU * t / S.loop);
+      const y = r() * H + 0.02 * H * Math.cos(ph + TAU * t / S.loop);
+      const g = ctx.createRadialGradient(x, y, rad * 0.6, x, y, rad);
+      const a = (q.strength ?? 0.25) * (0.6 + 0.4 * Math.sin(ph + TAU * t / S.loop));
+      g.addColorStop(0, hexA(cols[i % cols.length], a)); g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
+    }
+  },
+  flicker(ctx, t, l) {        // neon / bulb flicker on a pattern of on (1) and off (0) steps per loop
+    const q = l.params || {}, pat = String(q.pattern || '1111111011111111110111'), u = under();
+    const on = pat[Math.floor((t % S.loop) / S.loop * pat.length)] === '1';
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha *= on ? (q.strength ?? 0.5) : 0;
+    ctx.filter = `blur(${(q.blur ?? 0.006) * ctx.canvas.width}px) brightness(${q.brightness ?? 1.6})`;
+    ctx.drawImage(u, 0, 0); ctx.filter = 'none';
+  },
+  sway(ctx, t, l) {           // a region of the still cover moves: bob, sway, breathe (mask it to the subject)
+    const q = l.params || {}, p = phase(t, l), [px, py, s] = P(ctx, q.px ?? 0.5, q.py ?? 0.5);
+    if (q.fill) { ctx.fillStyle = q.fill; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); }
+    ctx.translate(px + (q.dx ?? 0) * s * Math.sin(p), py + (q.dy ?? 0.01) * s * Math.sin(p + (q.lag ?? 0)));
+    ctx.rotate((q.rot ?? 0) * Math.PI / 180 * Math.sin(p + (q.lag ?? 0) / 2));
+    const sc = 1 + (q.scale ?? 0) * Math.sin(p); ctx.scale(sc, sc);
+    ctx.translate(-px, -py);
+    cover(ctx, media.get('__cover'), S.zoom);
+  },
+  caustics(ctx, t, l) {       // water light dancing (low-res sine field, scaled up soft)
+    const q = l.params || {}, tc = tiny.getContext('2d'), w = tiny.width, h = tiny.height, img = tc.createImageData(w, h), p = phase(t, l);
+    const sc = (q.scale ?? 1) * 12 / w, m = /^#?([\da-f]{6})$/i.exec(q.color || '#ffffff'), n = m ? parseInt(m[1], 16) : 0xffffff;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = Math.sin(x * sc * 1.3 + p) + Math.sin(y * sc * 1.7 - p) + Math.sin((x + y) * sc * 0.9 + p) + Math.sin(Math.hypot(x - w / 2, y - h / 3) * sc * 1.1 - p);
+      const k = Math.pow(Math.max(0, 1 - Math.abs(v) / 1.2), 3), i = (y * w + x) * 4;
+      img.data[i] = n >> 16; img.data[i + 1] = (n >> 8) & 255; img.data[i + 2] = n & 255; img.data[i + 3] = k * 255;
+    }
+    tc.putImageData(img, 0, 0);
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha *= q.strength ?? 0.25; ctx.filter = 'blur(2px)';
+    ctx.drawImage(tiny, 0, 0, ctx.canvas.width, ctx.canvas.height); ctx.filter = 'none';
+  },
+  spotlight(ctx, t, l) {      // a soft light that travels a small ellipse
+    const q = l.params || {}, p = phase(t, l), [x, y, s] = P(ctx, (q.x ?? 0.5) + (q.rx ?? 0.15) * Math.cos(p), (q.y ?? 0.5) + (q.ry ?? 0.08) * Math.sin(p));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, (q.size ?? 0.35) * s);
+    g.addColorStop(0, hexA(q.color || '#ffffff', q.strength ?? 0.25)); g.addColorStop(1, 'transparent');
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  },
+  custom(ctx, t, l) {         // Knight's own code: (ctx, t, W, H, loop, P, rng, h)
+    const fn = custom.get(l.id);
+    if (!fn) return;
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    fn(ctx, t, W, H, S.loop, l.params || {}, rng, {
+      TAU, under, cover: (z = 1, dx = 0, dy = 0) => cover(ctx, media.get('__cover'), S.zoom * z, dx, dy),
+      at: (x, y) => P(ctx, x, y), rect: () => coverRect(W, H, S.zoom), hexA, beat: (bpm) => (t * bpm / 60) % 1,
+    });
+  },
 };
+
+const HIDDEN = ['window', 'self', 'globalThis', 'document', 'fetch', 'XMLHttpRequest', 'WebSocket', 'Image', 'Date',
+  'performance', 'setTimeout', 'setInterval', 'requestAnimationFrame', 'Function', 'importScripts', 'navigator', 'location'];
+const LIGHTS = new Set(['glow', 'rays', 'bokeh', 'caustics', 'spotlight', 'flicker', 'lightSweep']);
 
 function zoomAt(t) {
   let z = 1;
@@ -79,36 +247,84 @@ function zoomAt(t) {
   return z;
 }
 
+/** Fills the mask canvas with a feathered shape (cover space); `invert` keeps everything but the shape. */
+function drawMask(m, W, H) {
+  const c = maskC.getContext('2d'), [x, y, s] = P(c, m.x ?? 0, m.y ?? 0), w = (m.w ?? 1) * s, h = (m.h ?? 1) * s;
+  c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
+  c.filter = m.feather ? `blur(${m.feather * s}px)` : 'none';
+  c.fillStyle = '#fff';
+  if (m.invert) { c.fillRect(0, 0, W, H); c.globalCompositeOperation = 'destination-out'; }
+  c.beginPath();
+  if (m.shape === 'ellipse') c.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, (m.rot || 0) * Math.PI / 180, 0, TAU);
+  else if (m.shape === 'poly' && Array.isArray(m.points)) m.points.forEach(([px, py], i) => { const [qx, qy] = P(c, px, py); i ? c.lineTo(qx, qy) : c.moveTo(qx, qy); });
+  else c.rect(x, y, w, h);
+  c.fill(); c.filter = 'none'; c.globalCompositeOperation = 'source-over';
+  return maskC;
+}
+
+async function drawLayer(ctx, t, l) {
+  const el = media.get(l.id);
+  if (l.type === 'video') { await seek(el, t % el.duration); cover(ctx, el, S.zoom, 0, 0, l.align); }
+  else if (l.type === 'image') {
+    const p = TAU * t / S.loop, drift = l.kind === 'cutout' ? 0.012 : 0.004;
+    cover(ctx, el, S.zoom * (l.kind === 'cutout' ? 1 : 1.03), drift * Math.sin(p), drift * 0.6 * Math.cos(p), l.align);
+  } else if (l.type === 'code') (EFFECTS[l.effect] || (() => {}))(ctx, t, l);
+}
+
 async function draw(ctx, t) {
-  S.zoom = zoomAt(t);
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  S.zoom = zoomAt(t); underSrc = ctx.canvas;
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   cover(ctx, media.get('__cover'), S.zoom);              // the still cover is always underneath
   for (const l of S.layers) {
-    ctx.save();
-    ctx.globalCompositeOperation = l.blend && l.blend !== 'normal' ? l.blend : 'source-over';
-    ctx.globalAlpha = l.opacity ?? 1;
-    const el = media.get(l.id);
-    if (l.type === 'video') { await seek(el, t % el.duration); cover(ctx, el, S.zoom); }
-    else if (l.type === 'image') {
-      const p = TAU * t / S.loop, drift = l.kind === 'cutout' ? 0.012 : 0.004;
-      cover(ctx, el, S.zoom * (l.kind === 'cutout' ? 1 : 1.03), drift * Math.sin(p), drift * 0.6 * Math.cos(p));
-    } else if (l.type === 'code') (EFFECTS[l.effect] || (() => {}))(ctx, t, l, S);
-    ctx.restore();
+    // A masked light effect is drawn alone, so its own 'screen' must happen when it lands on the picture.
+    const blend = l.blend && l.blend !== 'normal' ? l.blend : l.mask && LIGHTS.has(l.effect) ? 'screen' : 'source-over';
+    if (!l.mask) {
+      ctx.save(); ctx.globalCompositeOperation = blend; ctx.globalAlpha = l.opacity ?? 1;
+      await drawLayer(ctx, t, l);
+      ctx.restore();
+      continue;
+    }
+    // Masked: draw the layer alone on scratch (effects that rework the picture read the main canvas), cut it to the mask.
+    const sc = scratch.getContext('2d');
+    sc.clearRect(0, 0, W, H);
+    sc.save(); await drawLayer(sc, t, l); sc.restore();
+    sc.save(); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(drawMask(l.mask, W, H), 0, 0); sc.restore();
+    ctx.save(); ctx.globalCompositeOperation = blend; ctx.globalAlpha = l.opacity ?? 1; ctx.drawImage(scratch, 0, 0); ctx.restore();
+  }
+  // Keep regions: text, faces, logos come back pixel-exact from the still cover, on top of everything.
+  for (const k of S.keep || []) {
+    const sc = scratch.getContext('2d');
+    sc.save(); sc.globalCompositeOperation = 'copy'; cover(sc, media.get('__cover'), S.zoom); sc.restore();
+    sc.save(); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(drawMask({ feather: 0.006, ...k }, W, H), 0, 0); sc.restore();
+    ctx.drawImage(scratch, 0, 0);
   }
 }
 
-/** scene: {width, height, loop (output seconds), fade (seconds), cover (url), layers:[{id, type, src?, effect?, params?, blend?}]} */
+/** scene: {width, height, loop, fade, cover (url), keep?:[mask], layers:[{id, type, src?, effect?, params?, blend?,
+ *  opacity?, mask?, align?, code?}]} */
 window.__load = async (scene) => {
   S = scene; S.source = S.loop + S.fade;
   out.width = S.width; out.height = S.height;
-  back = document.createElement('canvas'); back.width = S.width; back.height = S.height;
-  media.clear();
+  back = canvas(S.width, S.height); scratch = canvas(S.width, S.height); maskC = canvas(S.width, S.height);
+  snap = canvas(S.width, S.height); tiny = canvas(Math.round(S.width / 6), Math.round(S.height / 6));
+  media.clear(); custom.clear();
   media.set('__cover', await loadImage(S.cover));
+  const errors = [];
   for (const l of S.layers) {
     if (l.type === 'video') media.set(l.id, await loadVideo(l.src));
     else if (l.type === 'image') media.set(l.id, await loadImage(l.src));
+    else if (l.effect === 'custom') {
+      // The extra parameters shadow the page globals, so a code layer can only draw.
+      try {
+        const f = new Function('ctx', 't', 'W', 'H', 'loop', 'P', 'rng', 'h', ...HIDDEN, '"use strict";\n' + String(l.code || ''));
+        custom.set(l.id, (...a) => f(...a));
+      }
+      catch (e) { errors.push(`${l.id}: ${e.message}`); }
+    }
   }
-  return { ok: true, videos: S.layers.filter((l) => l.type === 'video').map((l) => media.get(l.id).duration) };
+  return { ok: true, errors, videos: S.layers.filter((l) => l.type === 'video').map((l) => media.get(l.id).duration) };
 };
 
 /** Output frame at t in [0, loop): the scene at t, crossfaded at the start with the scene at t + loop,
