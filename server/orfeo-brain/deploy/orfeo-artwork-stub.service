@@ -1,0 +1,14 @@
+[Unit]
+Description=Orfeo artwork factory STUB (only until server/orfeo-artwork is installed)
+After=network-online.target
+
+[Service]
+User=knight
+WorkingDirectory=/home/knight/orfeo-brain/app
+Environment=ORFEO_ARTWORK_STUB_STATE=/home/knight/orfeo-brain/data/artwork-stub.json
+ExecStart=/usr/bin/python3 /home/knight/orfeo-brain/app/artwork_stub.py 4535
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

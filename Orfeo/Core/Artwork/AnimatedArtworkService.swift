@@ -69,6 +69,11 @@ final class AnimatedArtworkService {
         return AnimatedArtworkRequest(albumId: albumId, artist: song.artist, album: song.album, coverArt: song.coverArt)
     }
 
+    /// Drops the album's cached clip and lookup result so the next play looks again (e.g. new generated art).
+    func forget(albumId: String) async {
+        await store.delete(albumId: albumId)
+    }
+
     private static func flag(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
     }

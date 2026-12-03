@@ -153,6 +153,7 @@ extension AppModel {
 
         addSessionObserver { app in
             ArtworkLoader.configure(provider: app.client)
+            OrfeoArtworkSource.configure(client: app.client)
             let youTubeServer: (@Sendable (String) -> URL?)? = app.client.map { client in { path in client.autoMixURL(path: path) } }
             let revision = app.sessionRevision
             Task {

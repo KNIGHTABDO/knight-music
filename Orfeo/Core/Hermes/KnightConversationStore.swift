@@ -24,6 +24,8 @@ struct KnightMessage: Codable, Hashable, Identifiable, Sendable {
     var date: Date = Date()
     var runId: String? = nil
     var status: String? = nil
+    /// Optional so conversations saved before animated covers still decode.
+    var artworkJobs: [ArtworkJobRef]? = nil
 }
 
 struct KnightConversation: Codable, Hashable, Identifiable, Sendable {
