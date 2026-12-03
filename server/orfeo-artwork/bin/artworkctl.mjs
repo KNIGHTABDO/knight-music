@@ -33,6 +33,9 @@ switch (cmd) {
   case 'job': out = await call('GET', `/jobs/${enc(args[0])}`); break;
   case 'plan': out = await call('POST', '/plan', { albumId: args[0], note: args[1] || null }); break;
   case 'events': out = await call('GET', `/events${args[0] ? '?jobId=' + enc(args[0]) : ''}`); break;
+  case 'pair': out = args[0] ? await call('POST', `/render/pair/approve?code=${enc(args[0])}`) : await call('GET', '/render/pair'); break;
+  case 'render': out = await call('GET', '/render/tasks'); break;
+  case 'colab': out = await call('GET', `/render/colab${args[0] ? `?log=${enc(args[0])}` : ''}`); break;
   case 'batch': { const note = flag('--note'); out = await call('POST', '/director/batch', { albumIds: args, note, source: 'cli' }); break; }
   case 'review': out = await call('POST', `/jobs/${enc(args[0])}/review`, { ok: args[1] === 'ok', reason: args[2] || null }); break;
   case 'settings':
@@ -42,6 +45,6 @@ switch (cmd) {
       return [k, v === 'true' ? true : v === 'false' ? false : isNaN(Number(v)) ? v : Number(v)];
     })));
     break;
-  default: console.error('commands: status album queue batch redo use jobs job plan events review settings'); process.exit(2);
+  default: console.error('commands: status album queue batch redo use jobs job plan events review settings pair render colab [loglines]'); process.exit(2);
 }
 console.log(JSON.stringify(out, null, 2));

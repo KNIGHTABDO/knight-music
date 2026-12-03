@@ -38,7 +38,10 @@ export async function metrics(video, cover) {
   if (f.length < 4) throw new Error('the video has too few frames');
   const steps = [];
   for (let i = 1; i < f.length; i++) steps.push(diff(f[i], f[i - 1]));
-  const sorted = [...steps].sort((a, b) => a - b), median = sorted[sorted.length >> 1];
+  const sorted = [...steps].sort((a, b) => a - b);
+  // Compare the seam with a busy step (90th percentile), not the median: on near-still covers the encoder's
+  // quality wobble makes single steps ~5x the median, and that noise must not read as a loop jump.
+  const busy = sorted[Math.floor(sorted.length * 0.9)];
   const seam = diff(f[f.length - 1], f[0]);
   const c = await grayFrame(cover, N, N);
   let drift = 0, span = 0;
@@ -46,7 +49,7 @@ export async function metrics(video, cover) {
   return {
     frames: f.length,
     motion: +(steps.reduce((a, b) => a + b, 0) / steps.length).toFixed(3),
-    seam: +(seam / Math.max(median, 0.05)).toFixed(2),
+    seam: +(seam / Math.max(busy, 0.05)).toFixed(2),
     seamRaw: +seam.toFixed(2),
     maxStep: +sorted[sorted.length - 1].toFixed(2),
     drift: +(drift / span).toFixed(2),

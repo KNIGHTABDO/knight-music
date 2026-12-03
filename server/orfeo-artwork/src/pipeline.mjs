@@ -187,6 +187,14 @@ export class Worker {
     const plan = JSON.parse(job.plan);
     const ref = path.join(albumDir(job.album_id), 'refs', 'cover.jpg');
     const scene = await this.scene(job, plan, ref);
+    if (config.renderer !== 'local') {
+      // Colab renders (src/remote.mjs). The job waits in rendering_remote; the task's 'done' moves it to review.
+      // Never falls back to rendering here: only the user's renderer=local setting does that.
+      const t = this.q.openRenderTask(job.id, scene);
+      this.q.setState(job.id, 'rendering_remote', { step: 'waiting for Colab', progress: 0.72, retry_at: null });
+      this.q.event(job.id, 'info', `render task ${t.id} queued for Colab`);
+      return 'rendering_remote';
+    }
     this.q.progress(job.id, 'rendering', 0.72);
     const dir = variantDir(job);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.renderDeadlineMinutes * 60_000)]);
@@ -353,7 +361,7 @@ export class Worker {
   }
 }
 
-const TERMINAL = ['published', 'failed', 'blocked', 'retry_later', 'parked'];
+const TERMINAL = ['published', 'failed', 'blocked', 'retry_later', 'parked', 'rendering_remote'];
 // 'parked' ends the loop without a state change (the job stays in review, retry_at far away).
 const ACTIVE_STEP = (s) => (['new', 'concept', 'layers', 'compositing', 'review'].includes(s) ? s : 'new');
 
