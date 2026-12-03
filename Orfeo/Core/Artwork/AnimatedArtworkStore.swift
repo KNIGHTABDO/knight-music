@@ -140,6 +140,15 @@ actor AnimatedArtworkStore {
             break
         }
 
+        if case .published(let square, let tall) = await OrfeoArtworkSource.fetch(
+            albumId: r.albumId, square: fileURL(r.albumId, "square"), tall: fileURL(r.albumId, "tall")) {
+            if !tall { try? FileManager.default.removeItem(at: fileURL(r.albumId, "tall")) }
+            removeCrops(r.albumId)
+            record(r.albumId, Entry(found: true, square: square, tall: tall, source: "orfeo", checkedAt: Date(), retryAfter: nil))
+            NotificationCenter.default.post(name: .animatedArtworkDidBecomeReady, object: nil, userInfo: ["albumId": r.albumId])
+            return cached(albumId: r.albumId)
+        }
+
         switch await convertAnimatedCover(r) {
         case .converted:
             try? FileManager.default.removeItem(at: fileURL(r.albumId, "tall"))
@@ -155,7 +164,8 @@ actor AnimatedArtworkStore {
         case .notAnimated:
             delete(albumId: r.albumId)
             record(r.albumId, Entry(found: false, square: false, tall: false, source: nil, checkedAt: Date(),
-                                    retryAfter: Date().addingTimeInterval(Self.retryInterval)))
+                                    retryAfter: Date().addingTimeInterval(
+                                        OrfeoArtworkSource.isActive ? OrfeoArtworkSource.retryInterval : Self.retryInterval)))
             return nil
         case .failed:
             return nil
