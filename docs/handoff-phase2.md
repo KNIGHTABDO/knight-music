@@ -29,7 +29,7 @@ Branch `phase2/brain`. Not merged, not tagged (the master session does that).
     proxy, port 4535 on a LAN address, Subsonic u/t/s auth).
   - `ToolStepLabel`: friendly labels for `library.*` and `artwork.*` steps.
   - Streaming text hides the JSON block while it arrives.
-- iOS CI: first push failed on one Swift error (a nested type in a generic function); fixed in the final commit.
+- iOS CI: first push failed on one Swift error (a nested type in a generic function); fixed in ed027db, BUILD OK.
 
 ## What is left
 - **The real factory** (Phase 3) must listen on 127.0.0.1:4535 with the paths in `docs/artwork-api.md`. Until then
