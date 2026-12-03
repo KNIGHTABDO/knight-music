@@ -9,6 +9,7 @@ import { Worker } from '../src/pipeline.mjs';
 import { Watcher } from '../src/watcher.mjs';
 import { createServer } from '../src/http.mjs';
 import { maybeStopIdle } from '../src/browser.mjs';
+import { ColabDriver } from '../src/colab.mjs';
 
 const log = logger('main');
 const queue = new Queue(path.join(config.dataDir, 'queue.db'));
@@ -16,11 +17,13 @@ queue.releaseAll();                      // leases from a crashed run are void; 
 const health = new Health(queue);
 const worker = new Worker(queue, health);
 const watcher = new Watcher(queue);
-const server = createServer({ queue, worker });
+const colab = new ColabDriver(queue);
+const server = createServer({ queue, worker, colab });
 
 server.listen(config.port, config.host, () => log.info(`listening on ${config.host}:${config.port}`, {
   outputDir: config.outputDir, autoscan: config.autoscan, maxTabs: config.maxTabs }));
 watcher.start();
+colab.start();
 const idle = setInterval(() => maybeStopIdle(worker.busy).catch(() => {}), 60_000);
 const loop = worker.run();
 
@@ -29,7 +32,7 @@ async function quit(sig) {
   if (quitting) return;
   quitting = true;
   log.info(`${sig}: stopping`);
-  clearInterval(idle); watcher.stop(); server.close();
+  clearInterval(idle); watcher.stop(); colab.stop(); server.close();
   await worker.stop();
   await Promise.race([loop, new Promise((r) => setTimeout(r, 10_000))]);
   process.exit(0);

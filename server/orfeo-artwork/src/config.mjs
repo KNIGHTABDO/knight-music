@@ -46,6 +46,28 @@ const DEFAULTS = {
   autoPublish: true,             // publish after the built-in checks; false = wait for POST /jobs/<id>/review
   renderFps: 30,
   renderSeconds: 8,              // scene length when no video layer sets it
+  // Where frames are rendered. 'colab' = a Google Colab runtime pulls render tasks over the Funnel (the laptop
+  // never renders by itself); 'local' = our own headless Brave here, only if the user turns it on.
+  renderer: 'colab',
+  remoteRenderMinutes: 20,       // hard cap for one album on Colab before its task goes back to the queue
+  remoteLeaseSeconds: 180,       // Colab must heartbeat a claimed task within this, else it is requeued
+  remoteMaxAttempts: 3,           // Colab tries per render task before the job fails
+  colabAuto: true,               // the factory starts/stops the Colab session itself (src/colab.mjs, colab CLI only)
+  colabCli: path.join(HOME, '.local/bin/colab'),
+  colabSession: 'orfeo-render',
+  colabParallel: 3,              // albums rendered at once on one Colab VM
+  colabIdleMinutes: 10,          // stop the session after this long with no render task waiting
+  colabMaxHours: 3,              // hard cap on one session
+  publicUrl: '',                 // factory URL Colab reaches; empty = this machine's Tailscale Funnel name
+
+  // Phase 4: Knight directs. agy is free Gemini (Antigravity) that can look at images and watch videos.
+  agy: path.join(HOME, '.local/bin/agy'),
+  agyModel: 'gemini-4-hydrogen-medium',
+  agyTimeoutMinutes: 10,
+  director: true,                // Knight writes every plan himself (false = template plan / wait for the brain)
+  critic: true,                  // Knight watches each render and sends it back if it is slop
+  criticPassScore: 7,            // 0-10; below this the render is retried (at most MAX_ATTEMPTS tries)
+  extraAlbumsDir: path.join(HOME, '.config/orfeo-artwork/albums'),  // <id>/album.json + cover.jpg, for albums not in Navidrome
 };
 
 function readFile() {
@@ -69,7 +91,7 @@ config.maxTabs = Math.min(4, Math.max(1, config.maxTabs | 0));
 
 /** Settings the API may change at runtime; saved back to config.json. */
 export const MUTABLE = ['autoscan', 'maxTabs', 'pauseOnBattery', 'cpuPausePercent', 'nightPause', 'nightStart',
-  'nightEnd', 'flowMaxCreditsPerLayer', 'flowDailyCreditCap', 'planWaitMinutes', 'chatgpt', 'autoPublish'];
+  'nightEnd', 'flowMaxCreditsPerLayer', 'flowDailyCreditCap', 'planWaitMinutes', 'chatgpt', 'autoPublish', 'director', 'critic', 'criticPassScore', 'renderer', 'colabAuto', 'colabParallel', 'colabIdleMinutes'];
 
 export function updateConfig(changes) {
   const saved = readFile();
@@ -83,9 +105,14 @@ export function updateConfig(changes) {
   return Object.fromEntries(MUTABLE.map((k) => [k, config[k]]));
 }
 
+/** Render-only token for the Colab worker: accepted on /render/* only. Delete the file to rotate it. */
+export function renderToken() { return fileToken('render-token'); }
+
 /** Token for local callers (Knight's brain, artworkctl). Created on first start, mode 600. */
-export function localToken() {
-  const file = path.join(CONFIG_DIR, 'token');
+export function localToken() { return fileToken('token'); }
+
+function fileToken(name) {
+  const file = path.join(CONFIG_DIR, name);
   try { return fs.readFileSync(file, 'utf8').trim(); } catch {}
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');

@@ -13,6 +13,7 @@ Usage: orfeo-tool <command> [args]   (prints JSON)
   artwork.queue <albumId>...         queue animated artwork jobs (high priority)
   artwork.status [albumId]           factory status, or one album's artwork
   artwork.redo <albumId> <note>      make a new variant with a note
+  artwork.batch <albumId>...         Knight plans many albums in one look, then queues them
 
 Reads Navidrome's DB read-only and AutoMix's analysis DB. Never writes to either.
 """
@@ -176,6 +177,12 @@ def artwork_queue(args):
     out(http("POST", "/jobs", {"albumIds": args, "priority": "high", "source": "knight"}))
 
 
+def artwork_batch(args):
+    if not args:
+        fail("give one or more album ids")
+    out(http("POST", "/director/batch", {"albumIds": args, "source": "knight"}))
+
+
 def artwork_status(args):
     out(http("GET", f"/albums/{args[0]}") if args else http("GET", "/status"))
 
@@ -190,7 +197,7 @@ COMMANDS = {
     "library.stats": library_stats, "library.recent": library_recent, "library.albums": library_albums,
     "library.album": library_album, "library.genres": library_genres, "library.top": library_top,
     "artwork.plan": artwork_plan, "artwork.queue": artwork_queue, "artwork.status": artwork_status,
-    "artwork.redo": artwork_redo,
+    "artwork.redo": artwork_redo, "artwork.batch": artwork_batch,
 }
 
 

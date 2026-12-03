@@ -7,14 +7,17 @@ import { config } from './config.mjs';
 import { logger } from './log.mjs';
 import { pauseReason } from './gentle.mjs';
 import { albumFacts } from './navidrome.mjs';
-import { referenceCover, palette, probe, meanLuma } from './media.mjs';
+import { referenceCover, palette, probe, meanLuma, alignVideo } from './media.mjs';
 import { fallbackPlan, normalizePlan } from './planner.mjs';
 import { makeLayer } from './providers/index.mjs';
 import { render } from './render/render.mjs';
 import { classify } from './classify.mjs';
+import { planFor } from './director.mjs';
+import { critique, critiqueText } from './critic.mjs';
 
 const log = logger('pipeline');
 const MAX_ATTEMPTS = 3;
+const TRIES = 3;                  // renders per job: the first plus at most 2 revisions by the critic
 const BACKOFF_MIN = [5, 30, 120];
 
 export const albumDir = (albumId) => path.join(config.outputDir, albumId.replace(/[^\w-]/g, '_'));
@@ -134,14 +137,27 @@ export class Worker {
 
   async concept(job, signal) {
     if (job.plan) return 'layers';
-    const waited = Date.now() - job.created_at;
-    if (job.source === 'knight' && waited < config.planWaitMinutes * 60_000) {
-      this.q.progress(job.id, 'waiting for Knight\'s plan', 0.05);
-      throw new Later('waiting for Knight\'s plan', 2, 'concept');
-    }
     const facts = albumFacts(job.album_id);
     const ref = path.join(albumDir(job.album_id), 'refs', 'cover.jpg');
     const colors = await palette(ref).catch(() => []);
+    if (config.director) {
+      // Knight looks at the cover and writes the scene himself; if agy is down the template plan follows.
+      this.q.progress(job.id, 'Knight is planning the scene', 0.05);
+      try {
+        const plan = await planFor(facts, ref, colors, job.note, { signal });
+        this.q.setPlan(job.id, plan);
+        this.q.event(job.id, 'info', `Knight's plan: ${plan.idea}`);
+        return 'layers';
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        this.q.event(job.id, 'warn', `Knight could not plan (${String(e.message).slice(0, 160)}); using the built-in plan`);
+      }
+    }
+    const waited = Date.now() - job.created_at;
+    if (!config.director && job.source === 'knight' && waited < config.planWaitMinutes * 60_000) {
+      this.q.progress(job.id, 'waiting for Knight\'s plan', 0.05);
+      throw new Later('waiting for Knight\'s plan', 2, 'concept');
+    }
     const plan = normalizePlan(fallbackPlan(facts, colors, job.note), job.album_id);
     this.q.setPlan(job.id, plan);
     this.q.event(job.id, 'info', `built-in plan: ${plan.idea}`);
@@ -157,7 +173,7 @@ export class Worker {
       const row = this.q.layer(job.id, layer.id);
       if (row?.state === 'done' && row.file && fs.existsSync(row.file)) continue;   // finished before a restart
       this.q.progress(job.id, `making layers (${i + 1}/${n})`, 0.1 + 0.6 * i / n);
-      const ext = layer.kind === 'video' ? 'mp4' : layer.kind === 'shader' ? 'json' : 'png';
+      const ext = layer.kind === 'video' ? 'mp4' : ['shader', 'code'].includes(layer.kind) ? 'json' : 'png';
       const outFile = path.join(dir, `${layer.id}.${ext}`);
       this.q.setLayer(job.id, layer.id, { kind: layer.kind, state: 'working', tries: (row?.tries || 0) + 1 });
       const r = await makeLayer({ queue: this.q, health: this.health, jobId: job.id, layer, reference: ref,
@@ -170,35 +186,59 @@ export class Worker {
   async composite(job, signal) {
     const plan = JSON.parse(job.plan);
     const ref = path.join(albumDir(job.album_id), 'refs', 'cover.jpg');
-    const rows = Object.fromEntries(this.q.layers(job.id).map((r) => [r.layer_id, r]));
-    const layers = [];
-    let videoLen = 0;
-    for (const l of plan.layers) {
-      const file = rows[l.id]?.file;
-      if (!file || !fs.existsSync(file)) throw new Error(`layer ${l.id} is missing its file`);
-      const common = { id: l.id, blend: l.blend || 'normal', opacity: l.opacity ?? 1, kind: l.kind };
-      if (file.endsWith('.code.json')) {
-        const c = JSON.parse(fs.readFileSync(file, 'utf8'));
-        layers.push({ ...common, type: 'code', effect: c.effect, params: { ...(c.params || {}), ...(l.params || {}) } });
-      } else if (/\.(mp4|webm|mov)$/i.test(file)) {
-        const p = await probe(file);
-        videoLen = Math.max(videoLen, p.duration || 0);
-        layers.push({ ...common, type: 'video', file });
-      } else {
-        layers.push({ ...common, type: 'image', file });
-      }
+    const scene = await this.scene(job, plan, ref);
+    if (config.renderer !== 'local') {
+      // Colab renders (src/remote.mjs). The job waits in rendering_remote; the task's 'done' moves it to review.
+      // Never falls back to rendering here: only the user's renderer=local setting does that.
+      const t = this.q.openRenderTask(job.id, scene);
+      this.q.setState(job.id, 'rendering_remote', { step: 'waiting for Colab', progress: 0.72, retry_at: null });
+      this.q.event(job.id, 'info', `render task ${t.id} queued for Colab`);
+      return 'rendering_remote';
     }
-    // A generated video sets the loop length (minus the crossfade); code-only scenes use renderSeconds.
-    const fade = Number(String(plan.loop || '').match(/([\d.]+)\s*s/)?.[1]) || 1;
-    const loop = videoLen > 2 ? Math.min(12, Math.max(3, videoLen - fade)) : config.renderSeconds;
     this.q.progress(job.id, 'rendering', 0.72);
     const dir = variantDir(job);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.renderDeadlineMinutes * 60_000)]);
-    await render({ cover: ref, loop, fade: Math.min(fade, loop / 3), layers }, dir, {
+    await render(scene, dir, {
       signal: deadline,
       onProgress: (f) => this.q.progress(job.id, 'rendering', 0.72 + 0.2 * f),
     });
     return 'review';
+  }
+
+  /** The renderer's scene from the plan and the finished layer files. */
+  async scene(job, plan, ref) {
+    const rows = Object.fromEntries(this.q.layers(job.id).map((r) => [r.layer_id, r]));
+    const layers = [];
+    let videoLen = 0;
+    const bpms = [];
+    for (const l of plan.layers) {
+      const file = rows[l.id]?.file;
+      if (!file || !fs.existsSync(file)) throw new Error(`layer ${l.id} is missing its file`);
+      const common = { id: l.id, blend: l.blend || 'normal', opacity: l.opacity ?? 1, kind: l.kind };
+      if (l.mask) common.mask = l.mask;
+      if (l.params?.bpm) bpms.push(Number(l.params.bpm));
+      if (file.endsWith('.code.json')) {
+        const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const code = c.effect === 'custom' ? { code: l.code || c.code } : {};
+        layers.push({ ...common, type: 'code', effect: c.effect, ...code, params: { ...(c.params || {}), ...(l.params || {}) } });
+      } else if (/\.(mp4|webm|mov)$/i.test(file)) {
+        const p = await probe(file);
+        // Video models outpaint and zoom: find the cover inside the video so it lands exactly on the still.
+        const a = await alignVideo(file, ref).catch((e) => ({ err: Infinity, why: e.message }));
+        this.q.event(job.id, 'info', `layer ${l.id}: video aligned, error ${Math.round(a.err)}`);
+        if (!(a.err < 60)) throw Object.assign(new Error(`layer ${l.id}: the video redrew the cover (match error ${Math.round(a.err)})`), { cls: 'quality' });
+        videoLen = Math.max(videoLen, p.duration || 0);
+        layers.push({ ...common, type: 'video', file, align: { x: a.x, y: a.y, w: a.w, h: a.h } });
+      } else {
+        layers.push({ ...common, type: 'image', file });
+      }
+    }
+    // A generated video sets the loop length (minus the crossfade); code-only scenes use the plan's seconds.
+    const fade = Number(String(plan.loop || '').match(/([\d.]+)\s*s/)?.[1]) || 1;
+    let loop = videoLen > 2 ? Math.min(12, Math.max(3, videoLen - fade)) : plan.seconds || config.renderSeconds;
+    // Beat effects only loop cleanly over whole beats.
+    if (bpms.length && !videoLen) { const beat = 60 / bpms[0]; loop = Math.max(1, Math.round(loop / beat)) * beat; }
+    return { cover: ref, loop, fade: videoLen > 2 ? Math.min(fade, loop / 3) : 0, layers, keep: plan.keep || [] };
   }
 
   async review(job, signal) {
@@ -212,13 +252,78 @@ export class Worker {
       if (!(p.duration >= 2)) throw new Error(`${f} is too short (${p.duration}s)`);
     }
     const l = await meanLuma(path.join(dir, 'poster.jpg'));
-    if (l.mean < 0.02 || l.range < 0.02) throw new Error('the poster is blank (all black or one flat colour)');
+    if (l.mean < 5 || l.range < 5) throw new Error('the poster is blank (all black or one flat colour)');
+    if (config.critic) {
+      const next = await this.criticPass(job, signal);
+      if (next) return next;
+    }
     if (!config.autoPublish) {
       this.q.progress(job.id, 'waiting for review', 0.97);
       this.q.setState(job.id, 'review', { retry_at: Date.now() + 365 * 86_400_000 });   // parked until POST /review
       return 'parked';
     }
     return this.publish(job);
+  }
+
+  /**
+   * Knight watches the render. Every try is kept in v<n>/tries/<k>/ with its plan and critique. Below the pass
+   * score he revises the plan (at most TRIES renders); in the end the best try is what gets published.
+   * Returns 'layers' when a new try starts, else null (the best try is in place: go on to publish or park).
+   */
+  async criticPass(job, signal) {
+    const dir = variantDir(job), triesDir = path.join(dir, 'tries');
+    const ref = path.join(albumDir(job.album_id), 'refs', 'cover.jpg');
+    const facts = albumFacts(job.album_id);
+    const plan = JSON.parse(job.plan);
+    this.q.progress(job.id, 'Knight is watching the render', 0.95);
+    const c = await critique(dir, ref, facts, plan, { signal, passScore: config.criticPassScore });
+    const n = (fs.existsSync(triesDir) ? fs.readdirSync(triesDir).filter((d) => /^\d+$/.test(d)).length : 0) + 1;
+    const tryDir = path.join(triesDir, String(n));
+    fs.mkdirSync(tryDir, { recursive: true });
+    for (const f of ['square.mp4', 'tall.mp4', 'poster.jpg']) fs.copyFileSync(path.join(dir, f), path.join(tryDir, f));
+    fs.writeFileSync(path.join(tryDir, 'plan.json'), JSON.stringify(plan, null, 2));
+    fs.writeFileSync(path.join(tryDir, 'critique.json'), JSON.stringify(c, null, 2));
+    this.q.event(job.id, c.ok ? 'info' : 'warn', `critic, try ${n}: ${c.score}/10${c.problems.length ? ' - ' + c.problems.slice(0, 3).join('; ') : ''}`.slice(0, 600));
+    if (!c.ok && n < TRIES) {
+      try {
+        this.q.progress(job.id, 'Knight is revising the scene', 0.96);
+        const colors = await palette(ref).catch(() => []);
+        const next = await planFor(facts, ref, colors, job.note, { critique: critiqueText(c), previousPlan: stripPlan(plan), signal });
+        this.reuseLayers(job.id, plan, next);
+        this.q.setPlan(job.id, next);
+        this.q.event(job.id, 'info', `Knight's revision ${n}: ${next.idea}`);
+        this.q.setState(job.id, 'layers', { progress: 0.1, step: 'layers' });
+        return 'layers';
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        this.q.event(job.id, 'warn', `revision failed (${String(e.message).slice(0, 160)}); keeping the best try`);
+      }
+    }
+    // Put the best try in place (ties go to the later one).
+    let best = null;
+    for (const d of fs.readdirSync(triesDir)) {
+      try {
+        const k = JSON.parse(fs.readFileSync(path.join(triesDir, d, 'critique.json'), 'utf8'));
+        if (!best || k.score > best.score || (k.score === best.score && Number(d) > Number(best.d))) best = { ...k, d };
+      } catch {}
+    }
+    if (best && best.d !== String(n)) {
+      for (const f of ['square.mp4', 'tall.mp4', 'poster.jpg']) fs.copyFileSync(path.join(triesDir, best.d, f), path.join(dir, f));
+      const p = JSON.parse(fs.readFileSync(path.join(triesDir, best.d, 'plan.json'), 'utf8'));
+      this.q.setPlan(job.id, p);
+    }
+    if (best) this.q.event(job.id, 'info', `best try: ${best.d} (${best.score}/10)`);
+    return null;
+  }
+
+  /** Layer files survive a revision when the layer is unchanged (same id and same definition). */
+  reuseLayers(jobId, oldPlan, newPlan) {
+    const key = (l) => JSON.stringify([l.kind, l.provider, l.prompt, l.effect, l.code]);
+    const old = Object.fromEntries(oldPlan.layers.map((l) => [l.id, key(l)]));
+    for (const l of this.q.layers(jobId)) {
+      const nl = newPlan.layers.find((x) => x.id === l.layer_id);
+      if (!nl || old[l.layer_id] !== key(nl)) this.q.q('DELETE FROM layers WHERE job_id=? AND layer_id=?').run(jobId, l.layer_id);
+    }
   }
 
   /** POST /jobs/<id>/review: the critic's answer. ok publishes; not ok remakes the layers with the reason. */
@@ -256,9 +361,12 @@ export class Worker {
   }
 }
 
-const TERMINAL = ['published', 'failed', 'blocked', 'retry_later', 'parked'];
+const TERMINAL = ['published', 'failed', 'blocked', 'retry_later', 'parked', 'rendering_remote'];
 // 'parked' ends the loop without a state change (the job stays in review, retry_at far away).
 const ACTIVE_STEP = (s) => (['new', 'concept', 'layers', 'compositing', 'review'].includes(s) ? s : 'new');
+
+/** The plan without bulky bits, for the revision prompt. */
+function stripPlan(p) { const { albumId, by, ...rest } = p; return rest; }
 
 function exists(f, min = 1) { try { return fs.statSync(f).size >= min; } catch { return false; } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -69,7 +69,7 @@ export function album(id) {
 /** Album facts the brain needs to plan (no file contents). */
 export function albumFacts(id) {
   const row = album(id);
-  if (!row) return null;
+  if (!row) return extraAlbum(id);
   const tracks = open().prepare(`SELECT title, artist, duration, bpm, genre FROM media_file
       WHERE album_id=? AND missing=0 ORDER BY disc_number, track_number`).all(id);
   const bpms = tracks.map((t) => t.bpm).filter((b) => b > 0).sort((a, b) => a - b);
@@ -99,4 +99,28 @@ export function albumsSince(ms) {
   const iso = new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
   return open().prepare(`SELECT * FROM album WHERE missing=0 AND created_at >= ?
       ORDER BY created_at DESC`).all(iso);
+}
+
+/**
+ * Albums that live outside the library (the showcase uses two from the Navidrome demo server):
+ * <extraAlbumsDir>/<id>/album.json (a Subsonic getAlbum response, or its "album" object) + cover.jpg.
+ * The user's library is never touched.
+ */
+export function extraAlbum(id) {
+  const dir = path.join(config.extraAlbumsDir, String(id).replace(/[^\w-]/g, '_'));
+  const file = path.join(dir, 'album.json');
+  if (!fs.existsSync(file)) return null;
+  const j = json(fs.readFileSync(file, 'utf8'), {});
+  const a = j['subsonic-response']?.album || j.album || j;
+  const songs = a.song || [];
+  const bpms = songs.map((t) => t.bpm).filter((b) => b > 0).sort((x, y) => x - y);
+  const cover = path.join(dir, 'cover.jpg');
+  return {
+    id, name: a.name, artist: a.artist || a.displayArtist, genre: a.genre || a.genres?.[0]?.name || null,
+    year: a.year || null, bpm: bpms.length ? bpms[bpms.length >> 1] : null, plays: a.playCount || 0,
+    trackCount: songs.length,
+    tracks: songs.slice(0, 40).map((t) => ({ title: t.title, artist: t.artist, seconds: t.duration, bpm: t.bpm || null })),
+    cover: fs.existsSync(cover) ? { path: cover, embedded: false } : null,
+    animatedCoverInFolder: false, extra: true,
+  };
 }

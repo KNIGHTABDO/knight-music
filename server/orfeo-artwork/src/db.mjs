@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const ACTIVE = ['new', 'concept', 'layers', 'compositing', 'review'];
-export const STATES = [...ACTIVE, 'published', 'retry_later', 'blocked', 'failed'];
+export const STATES = [...ACTIVE, 'rendering_remote', 'published', 'retry_later', 'blocked', 'failed'];
 
 const now = () => Date.now();
 const today = () => new Date().toISOString().slice(0, 10);
@@ -37,6 +37,11 @@ export class Queue {
       CREATE TABLE IF NOT EXISTS credits (day TEXT PRIMARY KEY, spent INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS albums (
         album_id TEXT PRIMARY KEY, checked_at INTEGER, has_motion INTEGER, reason TEXT, published_job INTEGER);
+      CREATE TABLE IF NOT EXISTS render_tasks (
+        id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'queued', scene TEXT NOT NULL,
+        worker TEXT, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, claimed_at INTEGER, lease_until INTEGER,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS render_tasks_state ON render_tasks(state, id);
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, job_id INTEGER, level TEXT, message TEXT);
     `);
@@ -143,6 +148,58 @@ export class Queue {
 
   /** After a crash: leases that were held by a dead process are void. */
   releaseAll() { this.q('UPDATE jobs SET lease_until=NULL WHERE lease_until IS NOT NULL').run(); }
+
+  // ---- remote render tasks (Colab pulls them; see src/remote.mjs)
+
+  /** The job's open task (queued or claimed), or a new queued one with this scene. */
+  openRenderTask(jobId, scene) {
+    const open = this.q(`SELECT * FROM render_tasks WHERE job_id=? AND state IN ('queued','claimed') ORDER BY id DESC LIMIT 1`).get(jobId);
+    if (open) return open;
+    const t = now();
+    const { lastInsertRowid } = this.q(`INSERT INTO render_tasks(job_id, scene, created_at, updated_at) VALUES(?,?,?,?)`)
+      .run(jobId, JSON.stringify(scene), t, t);
+    return this.renderTask(Number(lastInsertRowid));
+  }
+  renderTask(id) { return this.q('SELECT * FROM render_tasks WHERE id=?').get(id); }
+  renderTasks(states = ['queued', 'claimed']) {
+    return this.q(`SELECT * FROM render_tasks WHERE state IN (${states.map(() => '?').join(',')}) ORDER BY id`).all(...states);
+  }
+
+  /**
+   * Claimed tasks whose worker went quiet (lease) or ran past the hard cap go back to the queue, or fail after
+   * maxAttempts. Returns the tasks that failed for good (their jobs must fail too).
+   */
+  expireRenderTasks(capMs, maxAttempts) {
+    const t = now(), failed = [];
+    for (const r of this.q(`SELECT * FROM render_tasks WHERE state='claimed' AND (lease_until < ? OR claimed_at < ?)`).all(t, t - capMs)) {
+      const attempts = r.attempts + 1, why = r.lease_until < t ? 'the Colab worker went quiet' : 'over the time cap';
+      const state = attempts >= maxAttempts ? 'failed' : 'queued';
+      this.q(`UPDATE render_tasks SET state=?, attempts=?, error=?, worker=NULL, claimed_at=NULL, lease_until=NULL, updated_at=?
+              WHERE id=?`).run(state, attempts, why, t, r.id);
+      if (state === 'failed') failed.push({ ...r, attempts, error: why });
+    }
+    return failed;
+  }
+
+  claimRenderTask(worker, leaseMs) {
+    const t = now();
+    const row = this.q(`SELECT * FROM render_tasks WHERE state='queued' ORDER BY id LIMIT 1`).get();
+    if (!row) return null;
+    const res = this.q(`UPDATE render_tasks SET state='claimed', worker=?, claimed_at=?, lease_until=?, updated_at=?
+        WHERE id=? AND state='queued'`).run(worker, t, t + leaseMs, t, row.id);
+    return res.changes ? this.renderTask(row.id) : null;
+  }
+
+  /** True when the worker still holds the task (a requeued task's late heartbeat or upload is refused). */
+  renderTaskHeld(id, worker, leaseMs) {
+    const t = now();
+    return this.q(`UPDATE render_tasks SET lease_until=?, updated_at=? WHERE id=? AND state='claimed' AND worker=?`)
+      .run(t + leaseMs, t, id, worker).changes > 0;
+  }
+
+  finishRenderTask(id, state, error = null) {
+    this.q(`UPDATE render_tasks SET state=?, error=?, lease_until=NULL, updated_at=? WHERE id=?`).run(state, error, now(), id);
+  }
 
   // ---- layers
 

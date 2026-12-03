@@ -2,11 +2,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, updateConfig, MUTABLE, localToken } from './config.mjs';
+import { config, updateConfig, MUTABLE, localToken, renderToken } from './config.mjs';
+import { createRemote } from './remote.mjs';
 import { logger } from './log.mjs';
 import { isLocal, subsonicOk } from './auth.mjs';
 import { pauseReason } from './gentle.mjs';
-import { album as ndAlbum, albumFacts } from './navidrome.mjs';
+import { album as ndAlbum, albumFacts, extraAlbum } from './navidrome.mjs';
+import { planMany } from './director.mjs';
 import { referenceCover, palette } from './media.mjs';
 import { fallbackPlan, normalizePlan } from './planner.mjs';
 import { PROVIDER_NAMES } from './providers/index.mjs';
@@ -17,14 +19,15 @@ const log = logger('http');
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const API = '/artwork/v1';
 const FILES = ['square.mp4', 'tall.mp4', 'poster.jpg'];
-const WORKING = ['concept', 'layers', 'compositing', 'review'];
+const WORKING = ['concept', 'layers', 'compositing', 'rendering_remote', 'review'];
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const parseId = (s) => Number(String(s).replace(/^job_/, '')) || 0;
 
-export function createServer({ queue, worker }) {
-  const token = localToken();
+export function createServer({ queue, worker, colab }) {
+  const token = localToken(), rtoken = renderToken();
+  const remote = createRemote({ queue });
 
   // ---- JSON shapes
 
@@ -71,7 +74,8 @@ export function createServer({ queue, worker }) {
   }
 
   function needAlbum(id) {
-    const row = ndAlbum(id);
+    let row = ndAlbum(id);
+    if (!row) { const x = extraAlbum(id); if (x) row = { id, name: x.name, album_artist: x.artist }; }
     if (!row) throw new HttpError(404, `no album with id ${id}`);
     return row;
   }
@@ -98,6 +102,9 @@ export function createServer({ queue, worker }) {
         providers: PROVIDER_NAMES.filter((n) => n !== 'chatgpt' || config.chatgpt).map((n) => worker.health.summary([n])[0]),
         flowCreditsToday: queue.creditsToday(),
         autoscan: config.autoscan,
+        renderer: config.renderer,
+        remote: { queued: queue.renderTasks(['queued']).length,
+          claimed: queue.renderTasks(['claimed']).map((t) => ({ id: t.id, jobId: `job_${t.job_id}`, worker: t.worker })) },
       };
     }, true],
 
@@ -121,6 +128,17 @@ export function createServer({ queue, worker }) {
       const rows = ids.map((id) => [id, needAlbum(String(id))]);
       return { jobs: rows.map(([id, row]) => jobJson(queue.enqueue({ albumId: String(id), album: row.name,
         artist: row.album_artist, note: b.note || null, priority: priorityOf(b.priority), source: String(b.source || 'api') }))) };
+    }],
+
+    // 4e: Knight plans several albums in one look (agy turn), then each gets a job with its plan already in.
+    // Answers at once; the plans arrive in the background (watch /events). Albums he skipped get a plain job.
+    ['POST', /^\/director\/batch$/, (m, b) => {
+      const ids = (Array.isArray(b.albumIds) ? b.albumIds : []).map(String);
+      if (!ids.length) throw new HttpError(400, 'albumIds is required');
+      if (ids.length > 40) throw new HttpError(400, 'at most 40 albums per batch');
+      const rows = ids.map((id) => [id, needAlbum(id)]);
+      batchPlan(rows, b).catch((e) => { queue.event(null, 'error', `batch planning failed: ${e.message}`); log.error('batch', e.message); });
+      return { started: true, albums: ids.length, note: 'plans arrive in the background; jobs appear as they are planned' };
     }],
 
     ['GET', /^\/jobs$/, (m, b, { url }) => ({
@@ -180,6 +198,28 @@ export function createServer({ queue, worker }) {
         .map((e) => ({ ts: iso(e.ts), jobId: e.job_id ? `job_${e.job_id}` : null, level: e.level, message: e.message })),
     })],
   ];
+
+  async function batchPlan(rows, b) {
+    const CHUNK = 6;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const part = rows.slice(i, i + CHUNK);
+      const items = [];
+      for (const [id] of part) {
+        const facts = albumFacts(id);
+        if (!facts?.cover) continue;
+        const ref = path.join(albumDir(id), 'refs', 'cover.jpg');
+        if (!fs.existsSync(ref)) await referenceCover(facts.cover.path, ref);
+        items.push({ facts, coverRef: ref, colors: await palette(ref).catch(() => []) });
+      }
+      let plans = {};
+      try { plans = await planMany(items); } catch (e) { queue.event(null, 'warn', `batch: Knight could not plan ${part.length} albums: ${e.message}`); }
+      for (const [id, row] of part) {
+        const job = queue.enqueue({ albumId: id, album: row.name, artist: row.album_artist, note: b.note || null,
+          priority: priorityOf(b.priority), source: String(b.source || 'knight') });
+        if (plans[id] && ['new', 'concept'].includes(job.state) && !job.plan) { queue.setPlan(job.id, plans[id]); queue.event(job.id, 'info', `Knight's plan (batch): ${plans[id].idea}`); }
+      }
+    }
+  }
 
   // ---- files
 
@@ -250,6 +290,24 @@ export function createServer({ queue, worker }) {
     try {
       if (p.startsWith(API + '/') || p === API) {
         const sub = p.slice(API.length) || '/';
+        if (sub.startsWith('/render/')) {
+          // The Colab worker's own token works here and nowhere else.
+          // Open: the worker code, the scene page and the pairing calls (a new worker shows a code; the owner
+          // approves it on the laptop with `artworkctl pair <code>` and the worker then receives the token).
+          const auth = req.headers.authorization || '';
+          const admin = isLocal(req) || auth === `Bearer ${token}`;
+          if (!admin && auth !== `Bearer ${rtoken}` && !remote.isOpen(req.method, sub)) throw new HttpError(401, 'not allowed');
+          if (sub === '/render/colab' && req.method === 'GET') {
+            if (!admin) throw new HttpError(401, 'not allowed');
+            const out = { driver: colab?.status() ?? null };
+            if (url.searchParams.get('log') && colab?.state === 'up') out.workerLog = await colab.workerLog(Number(url.searchParams.get('log')) || 40);
+            return send(res, 200, out);
+          }
+          return await remote.handle(req, res, sub, url, send, (file, type) => {
+            res.writeHead(200, { 'Content-Type': type, 'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-store' });
+            fs.createReadStream(file).pipe(res);
+          }, admin);
+        }
         for (const [method, re, fn, remoteOk] of routes) {
           const m = re.exec(sub);
           if (!m) continue;

@@ -64,3 +64,24 @@ test('counts covers every state', () => {
   assert.equal(c.new, 1);
   assert.equal(c.blocked, 0);
 });
+
+test('render tasks: one open task per job, claim once, lapsed claims requeue then fail', () => {
+  const j = q.enqueue({ albumId: 'R', album: 'Remote' });
+  const a = q.openRenderTask(j.id, { loop: 8, layers: [] });
+  assert.equal(q.openRenderTask(j.id, { loop: 9, layers: [] }).id, a.id);   // reused, not duplicated
+  const c = q.claimRenderTask('w1', 60_000);
+  assert.equal(c.id, a.id);
+  assert.equal(q.claimRenderTask('w2', 60_000), null);
+  assert.ok(q.renderTaskHeld(a.id, 'w1', 60_000));
+  assert.ok(!q.renderTaskHeld(a.id, 'w2', 60_000));                        // other workers are refused
+  q.q('UPDATE render_tasks SET lease_until=? WHERE id=?').run(Date.now() - 1, a.id);
+  assert.deepEqual(q.expireRenderTasks(20 * 60_000, 2), []);
+  assert.equal(q.renderTask(a.id).state, 'queued');
+  assert.equal(q.renderTask(a.id).attempts, 1);
+  q.claimRenderTask('w2', 60_000);
+  q.q('UPDATE render_tasks SET claimed_at=? WHERE id=?').run(Date.now() - 21 * 60_000, a.id);   // over the cap
+  const failed = q.expireRenderTasks(20 * 60_000, 2);
+  assert.equal(failed.length, 1);
+  assert.equal(q.renderTask(a.id).state, 'failed');
+  assert.notEqual(q.openRenderTask(j.id, { loop: 8, layers: [] }).id, a.id); // a new try gets a new task
+});
