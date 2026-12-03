@@ -36,7 +36,14 @@ export async function probe(file) {
 /** The reference cover as a 1024 px JPEG. Works for image files and for art embedded in a track. */
 export async function referenceCover(source, outFile, signal) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
-  await ffmpeg(['-i', source, '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(1024,iw)':-2", '-q:v', '3', outFile], { signal });
+  try {
+    await ffmpeg(['-i', source, '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(1024,iw)':-2", '-q:v', '3', outFile], { signal });
+  } catch (e) {
+    // ffmpeg can't decode animated WebP (VP8X + ANIM); Pillow can. Take the first frame.
+    if (signal?.aborted || !/\.webp$/i.test(String(source))) throw e;
+    await run('python3', ['-c', 'import sys;from PIL import Image;im=Image.open(sys.argv[1]);im.seek(0);im=im.convert("RGB");' +
+      'im.thumbnail((1024,1024));im.save(sys.argv[2],"JPEG",quality=92)', source, outFile], { timeout: 60_000 });
+  }
   if (!fs.existsSync(outFile) || fs.statSync(outFile).size < 1000) throw new Error('could not read the cover image');
   return outFile;
 }
