@@ -37,7 +37,9 @@ struct LivingBackground: View {
         let target = to ?? CoverPalette.cached(key: paletteKey) ?? .fallback
         let toColors = LivingField.adjust(target, saturation: settings.intensity.saturation, light: light)
         let fromColors = from.map { LivingField.adjust($0, saturation: settings.intensity.saturation, light: light) }
-        let look = LivingField.Look(dim: light ? 1.0 : settings.intensity.dim, breath: reduceMotion ? 0 : 1)
+        // Content screens carry red accent text and rows over the field, so they get a darker field than the player.
+        let dim = light ? 1.0 : settings.intensity.dim * (isPlayerSurface ? 1 : 0.62)
+        let look = LivingField.Look(dim: dim, breath: reduceMotion ? 0 : 1)
         let speed = settings.speed.multiplier
 
         GeometryReader { geo in
