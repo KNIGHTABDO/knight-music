@@ -70,12 +70,13 @@ struct ArtworkFactoryClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            struct ErrorBody: Decodable { var error: String }
             let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
             throw Failure.server(message ?? "The artwork factory answered \(code).")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
+
+    private struct ErrorBody: Decodable { var error: String }
 
     private static func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id

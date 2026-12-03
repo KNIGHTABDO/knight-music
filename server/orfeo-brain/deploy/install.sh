@@ -17,8 +17,8 @@ exec /usr/bin/python3 "$ROOT/app/tools/orfeo_tool.py" "\$@"
 TOOL
 chmod +x "$ROOT/bin/orfeo-tool"
 sudo install -m 644 "$HERE/deploy/orfeo-brain.service" /etc/systemd/system/orfeo-brain.service
-# The artwork stub only runs while nothing else (the real Phase 3 factory) owns port 4535.
-if ! systemctl is-active -q orfeo-artwork.service 2>/dev/null && ! ss -ltn | grep -q ':4535 '; then
+# The artwork stub is opt-in (ORFEO_INSTALL_STUB=1) so it never blocks the real Phase 3 factory on port 4535.
+if [ "${ORFEO_INSTALL_STUB:-0}" = 1 ] && ! systemctl is-active -q orfeo-artwork.service 2>/dev/null && ! ss -ltn | grep -q ':4535 '; then
   sudo install -m 644 "$HERE/deploy/orfeo-artwork-stub.service" /etc/systemd/system/orfeo-artwork-stub.service
   STUB=1
 fi
