@@ -476,7 +476,8 @@ final class HermesService {
         artwork: AnimatedArtworkService?,
         ui: UIState?
     ) async {
-        let parsed = KnightAddedParser.parse(rawText)
+        let artworkParsed = KnightArtworkParser.parse(rawText)
+        let parsed = KnightAddedParser.parse(artworkParsed.cleanedText)
         let finalSteps = steps.map { var s = $0; s.isRunning = false; return s }
 
         if var updatedConvo = self.store.conversation(for: conversationId),
@@ -484,6 +485,7 @@ final class HermesService {
             updatedConvo.messages[msgIdx].text = parsed.cleanedText
             updatedConvo.messages[msgIdx].toolSteps = finalSteps
             updatedConvo.messages[msgIdx].addedTracks = parsed.addedTracks
+            updatedConvo.messages[msgIdx].artworkJobs = artworkParsed.jobs.isEmpty ? nil : artworkParsed.jobs
             updatedConvo.messages[msgIdx].status = "completed"
             updatedConvo.updatedAt = Date()
             self.store.save(updatedConvo)

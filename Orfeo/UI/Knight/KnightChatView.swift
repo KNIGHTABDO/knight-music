@@ -262,6 +262,12 @@ struct KnightChatView: View {
                     addedTracksSection(for: message)
                 }
 
+                if let jobs = message.artworkJobs, !jobs.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(jobs) { KnightArtworkCard(ref: $0) }
+                    }
+                }
+
                 if message.status == "failed", retryText(for: message) != nil {
                     Button {
                         retry(message)
@@ -293,8 +299,10 @@ struct KnightChatView: View {
                 .shimmering()
                 .padding(.vertical, 8)
             } else {
-                if !hermes.currentStreamingText.isEmpty {
-                    markdownText(hermes.currentStreamingText)
+                // The knight-added / knight-artwork blocks become cards at the end; don't flash their JSON.
+                let visible = hermes.currentStreamingText.components(separatedBy: "```knight-").first ?? ""
+                if !visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    markdownText(visible)
                 }
 
                 if !hermes.activeToolSteps.isEmpty {
