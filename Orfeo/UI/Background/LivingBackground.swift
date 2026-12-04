@@ -31,15 +31,18 @@ struct LivingBackground: View {
     @State private var fading = false
 
     private static let fade: Double = 1.6
+    /// CI screenshots (`-KMDemo YES -KMAnimateBackground YES`): keep moving even if the simulator can't play audio.
+    private static let demoAlwaysAnimate = UserDefaults.standard.bool(forKey: "KMDemo")
+        && UserDefaults.standard.bool(forKey: "KMAnimateBackground")
 
     var body: some View {
         let light = !forceDark && colorScheme == .light
         let target = to ?? CoverPalette.cached(key: paletteKey) ?? .fallback
-        let toColors = LivingField.adjust(target, saturation: settings.intensity.saturation, light: light)
-        let fromColors = from.map { LivingField.adjust($0, saturation: settings.intensity.saturation, light: light) }
+        let toColors = LivingField.adjust(target, intensity: settings.intensity, light: light)
+        let fromColors = from.map { LivingField.adjust($0, intensity: settings.intensity, light: light) }
         // Content screens carry red accent text and rows over the field, so they get a darker field than the player.
-        let dim = light ? 1.0 : settings.intensity.dim * (isPlayerSurface ? 1 : 0.62)
-        let look = LivingField.Look(dim: dim, breath: reduceMotion ? 0 : 1)
+        let dim = light ? 1.0 : settings.intensity.dim * (isPlayerSurface ? 1 : 0.8)
+        let look = LivingField.Look(dim: Float(dim), breath: reduceMotion ? 0 : 1)
         let speed = settings.speed.multiplier
 
         GeometryReader { geo in
@@ -56,7 +59,7 @@ struct LivingBackground: View {
             }
         }
         .overlay { vignette(light: light) }
-        .overlay { GrainOverlay(opacity: light ? 0.05 : 0.09) }
+        .overlay { GrainOverlay(opacity: light ? 0.04 : 0.08) }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -67,7 +70,7 @@ struct LivingBackground: View {
     }
 
     private var isFrozen: Bool {
-        !isVisuallyActive || lowPower.isOn || !player.isPlaying
+        !isVisuallyActive || lowPower.isOn || (!player.isPlaying && !Self.demoAlwaysAnimate)
             || (!isPlayerSurface && ui?.isPlayerPresented == true)
     }
 
@@ -81,8 +84,9 @@ struct LivingBackground: View {
     private var paletteKey: String? { CoverPalette.key(albumId: songIds.albumId, coverArt: songIds.coverArt) }
 
     private func vignette(light: Bool) -> some View {
-        RadialGradient(colors: [.clear, (light ? Color.white : Color.black).opacity(light ? 0.25 : 0.42)],
-                       center: .center, startRadius: 0, endRadius: 620)
+        // Dark only: a white edge wash in light mode is what made the field look grey.
+        RadialGradient(colors: [.clear, Color.black.opacity(light ? 0 : 0.32)],
+                       center: .center, startRadius: 0, endRadius: 640)
             .ignoresSafeArea()
             .allowsHitTesting(false)
     }

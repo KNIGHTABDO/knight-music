@@ -37,13 +37,24 @@ run_device() {
   xcrun simctl install "$udid" "$APP"
   # first launch: let the demo login + library sync finish
   xcrun simctl launch "$udid" $BUNDLE -KMDemo YES -KMScreen home >/dev/null; sleep 40
-  for s in "${SCREENS[@]}"; do
-    xcrun simctl terminate "$udid" $BUNDLE 2>/dev/null
-    xcrun simctl launch "$udid" $BUNDLE -KMDemo YES -KMScreen "$s" >/dev/null
-    # Routing runs only after the demo sync finishes, and the demo server is sometimes slow.
-    sleep "$([ -n "$QUICK" ] && echo 20 || echo 9)"
-    xcrun simctl io "$udid" screenshot "$OUT/${label}-${s}.png" >/dev/null 2>&1 && echo "shot $label-$s"
+  # Quick runs ([shots:a,b]) shoot dark AND light, plus a 2nd frame 2.5 s later to prove the background moves.
+  local looks=(dark); [ -n "$QUICK" ] && looks=(dark light)
+  for look in "${looks[@]}"; do
+    xcrun simctl ui "$udid" appearance "$look"
+    local tag=""; [ "$look" = light ] && tag="light-"
+    for s in "${SCREENS[@]}"; do
+      xcrun simctl terminate "$udid" $BUNDLE 2>/dev/null
+      xcrun simctl launch "$udid" $BUNDLE -KMDemo YES -KMAnimateBackground YES -KMScreen "$s" >/dev/null
+      # Routing runs only after the demo sync finishes, and the demo server is sometimes slow.
+      sleep "$([ -n "$QUICK" ] && echo 20 || echo 9)"
+      xcrun simctl io "$udid" screenshot "$OUT/${label}-${tag}${s}.png" >/dev/null 2>&1 && echo "shot $label-$tag$s"
+      if [ -n "$QUICK" ]; then
+        sleep 2.5
+        xcrun simctl io "$udid" screenshot "$OUT/${label}-${tag}${s}-b.png" >/dev/null 2>&1 && echo "shot $label-$tag$s-b"
+      fi
+    done
   done
+  xcrun simctl ui "$udid" appearance dark
   if [ "$label" = ipad ] && rotate_left "$udid"; then
     for s in "${LANDSCAPE[@]}"; do
       xcrun simctl terminate "$udid" $BUNDLE 2>/dev/null

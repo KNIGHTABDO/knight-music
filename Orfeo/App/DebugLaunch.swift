@@ -42,6 +42,16 @@ enum DebugLaunch {
         switch screen {
         case "home":
             ui.selectedTab = .home
+        case "home-live":
+            // Home with a song playing, so the living background shows real cover colors (and moves).
+            ui.selectedTab = .home
+            if let database = app.database,
+               let songs = try? await database.pool.read({ db -> [Song] in
+                   guard let album = try LibraryQueries.albums(db, sort: .name, search: "", limit: 1).first else { return [] }
+                   return try LibraryQueries.album(db, id: album.id).songs
+               }), !songs.isEmpty {
+                app.player.play(songs, startAt: 0, shuffle: false)
+            }
         case "search":
             ui.selectedTab = .search
         case "discover":

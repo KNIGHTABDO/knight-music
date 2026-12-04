@@ -10,19 +10,27 @@ final class LivingBackgroundSettings {
         case subtle, normal, vivid
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
-        /// Overall brightness of the field in dark mode (the recipe's 0.80 is "normal").
+        /// Overall brightness of the field in dark mode.
         var dim: Float {
             switch self {
-            case .subtle: 0.58
-            case .normal: 0.80
-            case .vivid: 0.96
+            case .subtle: 0.72
+            case .normal: 0.92
+            case .vivid: 1.05
             }
         }
         var saturation: Float {
             switch self {
-            case .subtle: 0.75
-            case .normal: 1.0
-            case .vivid: 1.18
+            case .subtle: 0.85
+            case .normal: 1.2
+            case .vivid: 1.4
+            }
+        }
+        /// Light mode: lightness of the darkest blob (the rest go up to +0.20). Lower = more color.
+        var lightFloor: Double {
+            switch self {
+            case .subtle: 0.74
+            case .normal: 0.66
+            case .vivid: 0.60
             }
         }
     }
