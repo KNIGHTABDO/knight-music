@@ -13,7 +13,8 @@ const out = document.getElementById('out');
 let S = null;                 // the scene
 const media = new Map();      // layer id -> <img> | <video>
 const custom = new Map();     // layer id -> compiled code layer
-let back, scratch, maskC, snap, tiny;   // work canvases
+let back, scratch, maskC, snap, tiny, feat;   // work canvases
+let STAGE = null;             // the tall stage plate, when this canvas is tall and the scene has one
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function loadImage(src) {
@@ -34,7 +35,8 @@ function seek(v, t) {
 
 /** Where the square cover sits on a canvas: scaled to cover it, zoomed by z, shifted by dx/dy (fractions). */
 function coverRect(W, H, z = 1, dx = 0, dy = 0) {
-  const s = Math.max(W, H) * z;
+  // With a stage the tall frame is a composition: the cover sits full width in it, the plate fills around it.
+  const s = (STAGE ? W : Math.max(W, H)) * z;
   return { x: (W - s) / 2 + dx * W, y: (H - s) / 2 + dy * H, w: s, h: s };
 }
 /** Draws media so its cover part (align = source rect in fractions, default all of it) lands on the cover rect. */
@@ -223,6 +225,190 @@ const EFFECTS = {
     g.addColorStop(0, hexA(q.color || '#ffffff', q.strength ?? 0.25)); g.addColorStop(1, 'transparent');
     ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   },
+  // ---- Heroes: big additive motion that covers much of the frame and lives every second. They draw across the
+  // whole canvas (square and tall), so the tall frame is a full composition, not a crop.
+  neonTrails(ctx, t, l) {     // glowing ribbons orbiting a point (a figure, a logo), sparkles at their heads
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, U = Math.max(W, H) / 1080, r = rng(61 + (q.seed || 0));
+    const [cx, cy, s] = P(ctx, q.x ?? 0.5, q.y ?? 0.5), cols = [].concat(q.colors || q.color || ['#ff2a6d', '#05d9e8', '#f9f871']);
+    const R = (q.radius ?? 0.42) * s, n = q.count || 5, tail = q.tail ?? 2.2, seg = 28;
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const k = (1 + Math.floor(r() * 2)) * cyc(l) * (r() < 0.5 ? -1 : 1), ph = r() * TAU, rot = r() * Math.PI;
+      const rx = R * (0.7 + 0.5 * r()), ry = R * (0.25 + 0.45 * r()), wob = r() * TAU, col = cols[i % cols.length];
+      const pt = (a) => { const e = 1 + 0.12 * Math.sin(3 * a + wob), x = rx * e * Math.cos(a), y = ry * e * Math.sin(a);
+        return [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)]; };
+      const head = ph + TAU * k * t / S.loop, dir = Math.sign(k);
+      for (let j = seg; j > 0; j--) {
+        const a0 = head - dir * tail * j / seg, a1 = head - dir * tail * (j - 1) / seg, [x0, y0] = pt(a0), [x1, y1] = pt(a1), f = 1 - j / seg;
+        ctx.strokeStyle = hexA(col, 0.9 * f * (q.strength ?? 1)); ctx.lineWidth = (q.width ?? 7) * U * (0.3 + f);
+        ctx.shadowColor = col; ctx.shadowBlur = 22 * U;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      }
+      const [hx, hy] = pt(head);
+      ctx.shadowBlur = 30 * U; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(hx, hy, (q.width ?? 7) * U * 0.9, 0, TAU); ctx.fill();
+      for (let j = 0; j < (q.sparkles ?? 14); j++) {     // sparkles shed from the head, fading behind it
+        const age = r(), a = head - dir * tail * age, [px, py] = pt(a), off = (r() - 0.5) * 60 * U * (1 + age * 2);
+        const tw = 0.5 + 0.5 * Math.sin(r() * TAU + TAU * 3 * t / S.loop), sz = (1.5 + r() * 3) * U * (1 - age);
+        ctx.globalAlpha = (1 - age) * tw; ctx.fillStyle = r() < 0.5 ? '#ffffff' : col;
+        ctx.fillRect(px + off - sz * 3, py + off * 0.6 - sz * 0.25, sz * 6, sz * 0.5); ctx.fillRect(px + off - sz * 0.25, py + off * 0.6 - sz * 3, sz * 0.5, sz * 6);
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.shadowBlur = 0;
+  },
+  backlight(ctx, t, l) {      // a big light behind the subject: pulse (on the beat with bpm), turning rays, shock rings
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, [x, y, s] = P(ctx, q.x ?? 0.5, q.y ?? 0.45);
+    const col = q.color || '#ffd27a', R = (q.size ?? 0.7) * s;
+    const k = q.bpm ? Math.exp(-((t * q.bpm / 60) % 1) * 3.5) : 0.5 + 0.5 * Math.sin(phase(t, l));
+    ctx.globalCompositeOperation = 'screen';
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R * (0.8 + 0.4 * k));
+    g.addColorStop(0, hexA(col, (q.strength ?? 0.6) * (0.5 + 0.5 * k))); g.addColorStop(0.4, hexA(col, (q.strength ?? 0.6) * 0.35 * (0.4 + 0.6 * k))); g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (q.rays !== false) {
+      const n = q.count || 12, spin = TAU * Math.round(q.spin ?? 1) * t / S.loop / n;
+      for (let i = 0; i < n; i++) {
+        const a = TAU * i / n + spin, w = TAU / n * 0.22, L = Math.hypot(W, H);
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, L * 0.6);
+        rg.addColorStop(0, hexA(col, (q.strength ?? 0.6) * 0.45 * (0.3 + 0.7 * k))); rg.addColorStop(1, 'transparent');
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, L, a - w, a + w); ctx.closePath(); ctx.fill();
+      }
+    }
+    if (q.rings !== false) {    // rings expand from the subject, one per beat (or several per loop)
+      const per = q.bpm ? 60 / q.bpm : S.loop / Math.max(1, Math.round(q.ringsPerLoop ?? 4)), U = Math.max(W, H) / 1080;
+      for (let j = 0; j < 3; j++) {
+        const f = ((t / per) + j / 3) % 1, rad = R * 0.3 + f * Math.hypot(W, H) * 0.7;
+        ctx.strokeStyle = hexA(col, (1 - f) * 0.5); ctx.lineWidth = (10 - 8 * f) * U;
+        ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.stroke();
+      }
+    }
+  },
+  flock(ctx, t, l) {          // creatures crossing the whole frame: birds, bats, butterflies, fireflies, fish, notes
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, U = Math.max(W, H) / 1080, r = rng(71 + (q.seed || 0));
+    const shape = q.shape || 'bird', cols = [].concat(q.colors || q.color || '#111111'), dirX = q.dir === 'left' ? -1 : 1;
+    const [, y0] = P(ctx, 0, q.y ?? 0.3), band = (q.height ?? 0.5) * H;
+    for (let i = 0; i < (q.count || 14); i++) {
+      const laps = Math.max(1, Math.round((q.speed ?? 1) * (1 + Math.floor(r() * 2)))), ph = r(), sz = (q.size ?? 0.035) * W * (0.6 + 0.8 * r());
+      const u = ((ph + laps * t / S.loop) % 1), x = dirX > 0 ? -2 * sz + u * (W + 4 * sz) : W + 2 * sz - u * (W + 4 * sz);
+      const by = y0 + (r() - 0.5) * band, y = by + 0.04 * H * Math.sin(TAU * (2 * laps) * t / S.loop + r() * TAU);
+      const flap = Math.sin(TAU * Math.round(q.flaps ?? 14) * laps * t / S.loop + r() * TAU), col = cols[i % cols.length];
+      ctx.save(); ctx.translate(x, y); ctx.scale(dirX, 1); ctx.fillStyle = col; ctx.strokeStyle = col;
+      if (q.glow) { ctx.shadowColor = col; ctx.shadowBlur = 18 * U; }
+      if (shape === 'firefly') { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5 + 0.5 * flap; ctx.beginPath(); ctx.arc(0, 0, sz * 0.18, 0, TAU); ctx.fill(); }
+      else if (shape === 'butterfly') { const k = Math.abs(flap) * 0.85 + 0.15;
+        for (const sy of [-1, 1]) { ctx.beginPath(); ctx.ellipse(-sz * 0.1, sy * sz * 0.28 * k, sz * 0.32, sz * 0.26 * k, 0, 0, TAU); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(sz * 0.18, sy * sz * 0.2 * k, sz * 0.2, sz * 0.18 * k, 0, 0, TAU); ctx.fill(); } }
+      else if (shape === 'fish') { ctx.beginPath(); ctx.ellipse(0, 0, sz * 0.5, sz * 0.2, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-sz * 0.4, 0); ctx.lineTo(-sz * 0.75, -sz * 0.2 * (1 + 0.4 * flap)); ctx.lineTo(-sz * 0.75, sz * 0.2 * (1 - 0.4 * flap)); ctx.fill(); }
+      else if (shape === 'note') { ctx.rotate(0.25 * flap); ctx.beginPath(); ctx.ellipse(0, sz * 0.3, sz * 0.2, sz * 0.14, -0.4, 0, TAU); ctx.fill();
+        ctx.fillRect(sz * 0.14, -sz * 0.45, sz * 0.07, sz * 0.75); ctx.fillRect(sz * 0.14, -sz * 0.45, sz * 0.3, sz * 0.1); }
+      else {                    // bird or bat: two wings that beat
+        const wy = sz * 0.45 * flap, bat = shape === 'bat'; ctx.lineWidth = sz * 0.09; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(-sz * 0.5, -wy); ctx.quadraticCurveTo(-sz * 0.2, bat ? -wy * 0.2 : -sz * 0.05, 0, 0);
+        ctx.quadraticCurveTo(sz * 0.2, bat ? -wy * 0.2 : -sz * 0.05, sz * 0.5, -wy);
+        if (bat) { ctx.lineTo(sz * 0.3, -wy * 0.4); ctx.lineTo(0, sz * 0.08); ctx.lineTo(-sz * 0.3, -wy * 0.4); ctx.closePath(); ctx.fill(); } else ctx.stroke();
+      }
+      ctx.restore();
+    }
+  },
+  aurora(ctx, t, l) {         // curtains of coloured light that ripple across the sky
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, r = rng(81 + (q.seed || 0)), cols = [].concat(q.colors || ['#4dffb5', '#7a5cff', '#ff4dd2']);
+    const [, top] = P(ctx, 0, q.y ?? 0.1), Hh = (q.height ?? 0.45) * H, step = Math.max(4, Math.round(W / 160));
+    ctx.globalCompositeOperation = 'screen';
+    for (let b = 0; b < (q.bands || 3); b++) {
+      const col = cols[b % cols.length], ph = r() * TAU, k = 1 + Math.floor(r() * 2), off = (r() - 0.3) * Hh * 0.5;
+      for (let x = 0; x < W; x += step) {
+        const p = TAU * k * t / S.loop, y = top + off + 0.12 * Hh * Math.sin(x / W * TAU * 1.5 + p + ph) + 0.06 * Hh * Math.sin(x / W * TAU * 4 - 2 * p);
+        const h = Hh * (0.5 + 0.35 * Math.sin(x / W * TAU * 2 + p * 2 + ph)), a = (q.strength ?? 0.5) * (0.4 + 0.6 * Math.pow(0.5 + 0.5 * Math.sin(x / W * TAU * 3 - p + ph), 2));
+        const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'transparent'); g.addColorStop(0.3, hexA(col, a)); g.addColorStop(1, 'transparent');
+        ctx.fillStyle = g; ctx.fillRect(x, y, step + 1, h);
+      }
+    }
+  },
+  lasers(ctx, t, l) {         // club / stage beams sweeping from origins across the whole frame
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, U = Math.max(W, H) / 1080, r = rng(91 + (q.seed || 0));
+    const origins = Array.isArray(q.origins) && q.origins.length ? q.origins : [[0.1, 1.05], [0.9, 1.05]], cols = [].concat(q.colors || q.color || ['#ff2bd6', '#2bf3ff']);
+    const L = Math.hypot(W, H) * 1.2, beat = q.bpm ? Math.exp(-((t * q.bpm / 60) % 1) * 4) : 0.6;
+    ctx.globalCompositeOperation = 'lighter';
+    origins.forEach(([ox0, oy0], o) => {
+      const [ox, oy] = P(ctx, ox0, oy0), aim = Math.atan2(H / 2 - oy, W / 2 - ox);
+      for (let i = 0; i < (q.count || 5); i++) {
+        const k = Math.max(1, Math.round(cyc(l) * (1 + Math.floor(r() * 2)))), ph = r() * TAU, col = cols[(o + i) % cols.length];
+        const a = aim + (q.sweep ?? 0.9) * Math.sin(TAU * k * t / S.loop + ph) + (i - (q.count || 5) / 2) * 0.12, w = (q.width ?? 3) * U;
+        const g = ctx.createLinearGradient(ox, oy, ox + L * Math.cos(a), oy + L * Math.sin(a));
+        g.addColorStop(0, hexA(col, (q.strength ?? 0.8) * (0.5 + 0.5 * beat))); g.addColorStop(1, 'transparent');
+        ctx.strokeStyle = g; ctx.lineWidth = w; ctx.shadowColor = col; ctx.shadowBlur = 16 * U;
+        ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + L * Math.cos(a), oy + L * Math.sin(a)); ctx.stroke();
+        ctx.lineWidth = w * 6; ctx.globalAlpha = 0.15; ctx.stroke(); ctx.globalAlpha = 1;     // the haze around the beam
+      }
+    });
+    ctx.shadowBlur = 0;
+  },
+  floorTiles(ctx, t, l) {     // a light-up dance floor in perspective: tiles glow in a travelling pattern
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, r = rng(97 + (q.seed || 0)), cols = [].concat(q.colors || ['#fff3c4']);
+    const [, hy] = P(ctx, 0, q.y ?? 0.72), nx = q.cols || 7, ny = q.rows || 5, vx = W * (q.vanish ?? 0.5), depth = H - hy;
+    const steps = q.bpm ? Math.max(1, Math.round(S.loop * q.bpm / 60)) : Math.max(4, Math.round(q.steps ?? 16));
+    const pos = t / S.loop * steps, step = Math.floor(pos), f = pos - step, light = [];
+    for (let s = 0; s < steps; s++) { const row = []; for (let i = 0; i < nx * ny; i++) row.push(r() < (q.density ?? 0.3)); light.push(row); }
+    ctx.globalCompositeOperation = 'screen';
+    const yAt = (j) => hy + depth * Math.pow(j / ny, 1.6), xAt = (i, y) => vx + (i / nx - 0.5) * W * (q.spread ?? 1.6) * (0.25 + 0.75 * (y - hy) / depth);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const on = light[step % steps][j * nx + i], was = light[(step + steps - 1) % steps][j * nx + i];
+      const a = (on ? 1 - Math.exp(-f * 8) : 0) * (on ? 1 : 0) + (was && !on ? Math.exp(-f * 6) : 0) + (was && on ? 1 : 0) * 0;
+      const k = Math.min(1, (on ? 0.25 + 0.75 * Math.exp(-f * 2.5) : 0) + (was && !on ? Math.exp(-f * 6) : 0)) * (a > 0 || on ? 1 : 1);
+      if (k < 0.02) continue;
+      const y0 = yAt(j), y1 = yAt(j + 1), pad = 0.06;
+      const p = [[xAt(i + pad, y0), y0], [xAt(i + 1 - pad, y0), y0], [xAt(i + 1 - pad, y1), y1], [xAt(i + pad, y1), y1]];
+      const col = cols[(i + j) % cols.length];
+      ctx.fillStyle = hexA(col, k * (q.strength ?? 0.7)); ctx.shadowColor = col; ctx.shadowBlur = 30 * W / 1080;
+      ctx.beginPath(); p.forEach(([x, y], n) => (n ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  },
+  vortex(ctx, t, l) {         // a galaxy of glowing points turning around a centre, with motion streaks
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, U = Math.max(W, H) / 1080, r = rng(103 + (q.seed || 0));
+    const [cx, cy, s] = P(ctx, q.x ?? 0.5, q.y ?? 0.5), cols = [].concat(q.colors || ['#ffffff', '#9ad7ff', '#ffb3f0']), R = (q.radius ?? 0.9) * s;
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    for (let i = 0; i < (q.count || 260); i++) {
+      const d = Math.pow(r(), 0.6), arm = Math.floor(r() * (q.arms || 3)), k = Math.max(1, Math.round(cyc(l) * (q.spin ?? 1) * (d < 0.4 ? 2 : 1)));
+      const a0 = arm * TAU / (q.arms || 3) + d * (q.twist ?? 4) + (r() - 0.5) * 0.5, a = a0 + TAU * k * t / S.loop * (q.dir === 'ccw' ? -1 : 1);
+      const rad = d * R, x = cx + rad * Math.cos(a), y = cy + rad * Math.sin(a) * (q.tilt ?? 0.75), sz = (0.8 + r() * 2.2) * U, col = cols[i % cols.length];
+      const tl = 0.08 * (q.dir === 'ccw' ? -1 : 1), x2 = cx + rad * Math.cos(a - tl), y2 = cy + rad * Math.sin(a - tl) * (q.tilt ?? 0.75);
+      ctx.strokeStyle = hexA(col, (q.strength ?? 0.8) * (0.4 + 0.6 * (1 - d))); ctx.lineWidth = sz;
+      ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x, y); ctx.stroke();
+    }
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 0.35);
+    g.addColorStop(0, hexA(cols[1] || cols[0], 0.35 * (0.8 + 0.2 * Math.sin(phase(t, l))))); g.addColorStop(1, 'transparent');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  },
+  warpStars(ctx, t, l) {      // flying through space: stars stream out of a point toward the viewer
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, U = Math.max(W, H) / 1080, r = rng(107 + (q.seed || 0));
+    const [cx, cy] = P(ctx, q.x ?? 0.5, q.y ?? 0.5), L = Math.hypot(W, H) * 0.7, cols = [].concat(q.colors || q.color || ['#ffffff', '#bfe3ff']);
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    for (let i = 0; i < (q.count || 220); i++) {
+      const a = r() * TAU, laps = Math.max(1, Math.round((q.speed ?? 2) * (0.5 + r()))), z = (r() + laps * t / S.loop) % 1;
+      const d0 = L * Math.pow(z, 2.2), d1 = L * Math.pow(Math.max(0, z - 0.04 * (q.streak ?? 1)), 2.2);
+      ctx.strokeStyle = hexA(cols[i % cols.length], Math.min(1, z * 1.6) * (q.strength ?? 0.9)); ctx.lineWidth = (0.5 + 2.5 * z) * U;
+      ctx.beginPath(); ctx.moveTo(cx + d1 * Math.cos(a), cy + d1 * Math.sin(a)); ctx.lineTo(cx + d0 * Math.cos(a), cy + d0 * Math.sin(a)); ctx.stroke();
+    }
+  },
+  petals(ctx, t, l) {         // big pieces fluttering down and turning: petals, leaves, confetti, feathers, paper
+    const q = l.params || {}, W = ctx.canvas.width, H = ctx.canvas.height, r = rng(113 + (q.seed || 0)), cols = [].concat(q.colors || q.color || ['#ffb7c5', '#ffe0e8']);
+    const shape = q.shape || 'petal', dir = q.dir === 'up' ? -1 : 1;
+    for (let i = 0; i < (q.count || 40); i++) {
+      const laps = Math.max(1, Math.round((q.speed ?? 1) * (1 + Math.floor(r() * 2)))), sz = (q.size ?? 0.03) * W * (0.6 + 0.8 * r()), ph = r() * TAU;
+      const u = (r() + laps * t / S.loop) % 1, y = dir > 0 ? -2 * sz + u * (H + 4 * sz) : H + 2 * sz - u * (H + 4 * sz);
+      const x = r() * W + 0.06 * W * Math.sin(TAU * laps * t / S.loop * 2 + ph) + (q.wind ?? 0.1) * W * (u - 0.5);
+      const spin = TAU * Math.round(2 * laps) * t / S.loop + ph;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(spin * 0.5); ctx.scale(Math.cos(spin), 1);
+      ctx.fillStyle = cols[i % cols.length]; ctx.globalAlpha = q.alpha ?? 0.9;
+      if (q.glow) { ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 14 * W / 1080; }
+      ctx.beginPath();
+      if (shape === 'confetti' || shape === 'paper') ctx.rect(-sz / 2, -sz * (shape === 'paper' ? 0.65 : 0.25), sz, sz * (shape === 'paper' ? 1.3 : 0.5));
+      else if (shape === 'leaf' || shape === 'feather') { ctx.ellipse(0, 0, sz * 0.18, sz * 0.55, 0, 0, TAU); }
+      else { ctx.moveTo(0, -sz * 0.5); ctx.bezierCurveTo(sz * 0.5, -sz * 0.3, sz * 0.35, sz * 0.4, 0, sz * 0.5); ctx.bezierCurveTo(-sz * 0.35, sz * 0.4, -sz * 0.5, -sz * 0.3, 0, -sz * 0.5); }
+      ctx.fill(); ctx.restore();
+    }
+  },
   custom(ctx, t, l) {         // Knight's own code: (ctx, t, W, H, loop, P, rng, h)
     const fn = custom.get(l.id);
     if (!fn) return;
@@ -262,22 +448,48 @@ function drawMask(m, W, H) {
   return maskC;
 }
 
+/** Does this media, placed by cover(), fill the whole canvas? */
+function fills(ctx, el, z, dy, align) {
+  const W = ctx.canvas.width, H = ctx.canvas.height, r = coverRect(W, H, z, 0, dy), a = align || { y: 0, h: 1 };
+  const h = el.videoHeight || el.naturalHeight || el.height, sy = r.h / (a.h * h), top = r.y - a.y * h * sy;
+  return top <= 0.5 && top + h * sy >= H - 0.5;
+}
+/** Draws with soft top and bottom edges, so a square picture melts into the stage around it. */
+function feathered(ctx, z, dy, fn) {
+  const W = ctx.canvas.width, H = ctx.canvas.height, f = feat.getContext('2d'), r = coverRect(W, H, z, 0, dy), e = r.h * 0.12;
+  f.save(); f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.clearRect(0, 0, W, H); fn(f);
+  const g = f.createLinearGradient(0, r.y, 0, r.y + r.h);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(e / r.h, '#000'); g.addColorStop(1 - e / r.h, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  f.globalCompositeOperation = 'destination-in'; f.fillStyle = g; f.fillRect(0, 0, W, H); f.restore();
+  ctx.drawImage(feat, 0, 0);
+}
 async function drawLayer(ctx, t, l) {
   const el = media.get(l.id);
-  if (l.type === 'video') { await seek(el, t % el.duration); cover(ctx, el, S.zoom, 0, 0, l.align); }
-  else if (l.type === 'image') {
-    const p = TAU * t / S.loop, drift = l.kind === 'cutout' ? 0.012 : 0.004;
-    cover(ctx, el, S.zoom * (l.kind === 'cutout' ? 1 : 1.03), drift * Math.sin(p), drift * 0.6 * Math.cos(p), l.align);
+  if (l.type === 'video') {
+    await seek(el, t % el.duration);
+    if (STAGE && !fills(ctx, el, S.zoom, 0, l.align)) feathered(ctx, S.zoom, 0, (c) => cover(c, el, S.zoom, 0, 0, l.align));
+    else cover(ctx, el, S.zoom, 0, 0, l.align);
+  } else if (l.type === 'image') {
+    const p = TAU * t / S.loop, drift = l.stage ? 0.008 : l.kind === 'cutout' ? 0.012 : 0.004;
+    const z = S.zoom * (l.kind === 'cutout' ? 1 : 1.03), dx = drift * Math.sin(p), dy = drift * 0.6 * Math.cos(p);
+    if (l.stage && !fills(ctx, el, z, dy, l.align)) cover(ctx, el, Math.max(W0(ctx), z * 1.05), dx, dy);   // a plate too short to fill: stretch, never leave bars
+    else if (STAGE && !l.stage && l.kind !== 'cutout' && !fills(ctx, el, z, dy, l.align)) feathered(ctx, z, dy, (c) => cover(c, el, z, dx, dy, l.align));
+    else cover(ctx, el, z, dx, dy, l.align);
   } else if (l.type === 'code') (EFFECTS[l.effect] || (() => {}))(ctx, t, l);
 }
+const W0 = (ctx) => ctx.canvas.height / ctx.canvas.width;     // the zoom that makes a square fill a tall canvas
 
 async function draw(ctx, t) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
   S.zoom = zoomAt(t); underSrc = ctx.canvas;
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  cover(ctx, media.get('__cover'), S.zoom);              // the still cover is always underneath
+  if (STAGE) {                                          // tall: the stage world first, the cover melts into it
+    ctx.save(); await drawLayer(ctx, t, STAGE); ctx.restore();
+    feathered(ctx, S.zoom, 0, (c) => cover(c, media.get('__cover'), S.zoom));
+  } else cover(ctx, media.get('__cover'), S.zoom);        // the still cover is always underneath
   for (const l of S.layers) {
+    if (l.stage) continue;                              // drawn above (tall) or not at all (square)
     // A masked light effect is drawn alone, so its own 'screen' must happen when it lands on the picture.
     const blend = l.blend && l.blend !== 'normal' ? l.blend : l.mask && LIGHTS.has(l.effect) ? 'screen' : 'source-over';
     if (!l.mask) {
@@ -308,7 +520,7 @@ window.__load = async (scene) => {
   S = scene; S.source = S.loop + S.fade;
   out.width = S.width; out.height = S.height;
   back = canvas(S.width, S.height); scratch = canvas(S.width, S.height); maskC = canvas(S.width, S.height);
-  snap = canvas(S.width, S.height); tiny = canvas(Math.round(S.width / 6), Math.round(S.height / 6));
+  feat = canvas(S.width, S.height); snap = canvas(S.width, S.height); tiny = canvas(Math.round(S.width / 6), Math.round(S.height / 6));
   media.clear(); custom.clear();
   media.set('__cover', await loadImage(S.cover));
   const errors = [];
@@ -324,7 +536,8 @@ window.__load = async (scene) => {
       catch (e) { errors.push(`${l.id}: ${e.message}`); }
     }
   }
-  return { ok: true, errors, videos: S.layers.filter((l) => l.type === 'video').map((l) => media.get(l.id).duration) };
+  STAGE = S.height > S.width * 1.05 ? S.layers.find((l) => l.stage && l.type === 'image') || null : null;
+  return { ok: true, stage: !!STAGE, errors, videos: S.layers.filter((l) => l.type === 'video').map((l) => media.get(l.id).duration) };
 };
 
 /** Output frame at t in [0, loop): the scene at t, crossfaded at the start with the scene at t + loop,

@@ -28,6 +28,12 @@ class Later extends Error {
   constructor(message, minutes, resume) { super(message); this.minutes = minutes; this.resume = resume; }
 }
 
+// The tall stage plate, added to every plan (see layers()).
+export const STAGE_LAYER = { id: 'stage', kind: 'plate', stage: true, provider: 'aistudio-image', blend: 'normal',
+  prompt: 'Extend this exact album cover into a 3:4 portrait image. Keep the whole original cover unchanged in the '
+    + 'middle, full width, and continue its scene, background, lighting and colours naturally above and below it. '
+    + 'No borders, no frames, no new text, no letterboxing.' };
+
 export class Worker {
   constructor(queue, health) {
     this.q = queue; this.health = health;
@@ -168,16 +174,33 @@ export class Worker {
     const plan = JSON.parse(job.plan);
     const ref = path.join(albumDir(job.album_id), 'refs', 'cover.jpg');
     const dir = path.join(variantDir(job), 'layers');
+    // The tall frame is a real composition: a 3:4 plate that extends the cover's world up and down. Without
+    // it the tall output falls back to a full-bleed crop of the square.
+    if (config.tallStage !== false && !plan.layers.some((l) => l.stage) && this.q.layer(job.id, STAGE_LAYER.id)?.state !== 'failed') {
+      plan.layers.push({ ...STAGE_LAYER });
+      this.q.setPlan(job.id, plan);
+    }
     const n = plan.layers.length;
-    for (const [i, layer] of plan.layers.entries()) {
+    for (const [i, layer] of [...plan.layers].entries()) {
       const row = this.q.layer(job.id, layer.id);
       if (row?.state === 'done' && row.file && fs.existsSync(row.file)) continue;   // finished before a restart
       this.q.progress(job.id, `making layers (${i + 1}/${n})`, 0.1 + 0.6 * i / n);
       const ext = layer.kind === 'video' ? 'mp4' : ['shader', 'code'].includes(layer.kind) ? 'json' : 'png';
       const outFile = path.join(dir, `${layer.id}.${ext}`);
       this.q.setLayer(job.id, layer.id, { kind: layer.kind, state: 'working', tries: (row?.tries || 0) + 1 });
-      const r = await makeLayer({ queue: this.q, health: this.health, jobId: job.id, layer, reference: ref,
-        outFile, tall: false, signal, deadline: config.layerDeadlineMinutes * 60_000 });
+      let r;
+      try {
+        r = await makeLayer({ queue: this.q, health: this.health, jobId: job.id, layer, reference: ref,
+          outFile, tall: !!layer.stage, signal, deadline: config.layerDeadlineMinutes * 60_000 });
+      } catch (e) {
+        if (!layer.stage || signal?.aborted) throw e;
+        // The stage is a bonus: without it the tall output is a full-bleed crop, which still works.
+        plan.layers = plan.layers.filter((l) => l.id !== layer.id);
+        this.q.setPlan(job.id, plan);
+        this.q.setLayer(job.id, layer.id, { state: 'failed', error: String(e.message).slice(0, 300) });
+        this.q.event(job.id, 'warn', `tall stage plate failed, the tall output will be a crop: ${String(e.message).slice(0, 160)}`);
+        continue;
+      }
       this.q.setLayer(job.id, layer.id, { state: 'done', provider: r.provider, account: r.account, file: r.file, error: null });
     }
     return 'compositing';
@@ -229,6 +252,13 @@ export class Worker {
         if (!(a.err < 60)) throw Object.assign(new Error(`layer ${l.id}: the video redrew the cover (match error ${Math.round(a.err)})`), { cls: 'quality' });
         videoLen = Math.max(videoLen, p.duration || 0);
         layers.push({ ...common, type: 'video', file, align: { x: a.x, y: a.y, w: a.w, h: a.h } });
+      } else if (l.stage) {
+        // Find the cover inside the 3:4 plate so the two meet without a seam; a plate that redrew the cover
+        // is still usable as a backdrop at the default placement (cover centred, full width).
+        const a = await alignVideo(file, ref).catch((e) => ({ err: Infinity, why: e.message }));
+        this.q.event(job.id, 'info', `tall stage aligned, error ${Math.round(a.err)}`);
+        const align = a.err < 60 ? { x: a.x, y: a.y, w: a.w, h: a.h } : { x: 0, y: 0.125, w: 1, h: 0.75 };
+        layers.push({ ...common, type: 'image', file, stage: true, align });
       } else {
         layers.push({ ...common, type: 'image', file });
       }

@@ -13,9 +13,14 @@ export function fallbackPlan(facts, colors = [], note = null) {
     idea: `The cover comes alive: ${motion}.${note ? ' ' + note : ''}`,
     layers: [
       { id: 'motion', kind: 'video', provider: 'gemini-app', blend: 'normal', timing: 'loop',
-        prompt: 'Animate this exact album cover as a seamless, subtle cinemagraph loop. Keep the composition, colours, '
-          + `framing and any text exactly as they are. ${calm ? 'Very slow, calm' : 'Gentle, rhythmic'} movement only: `
-          + 'light, air, water, fabric or particles drift a little. No camera cuts, no new objects, no zoom out.' + wish },
+        prompt: 'Animate this exact album cover as a seamless loop with big, clearly visible motion every second. Keep the '
+          + `subject, colours and any text exactly as they are. ${calm ? 'Flowing, dreamy' : 'Energetic, on the beat'}: `
+          + 'add light, weather, particles or creatures moving across the whole frame. No camera cuts, no zoom out.' + wish },
+      { id: 'hero', kind: 'shader', provider: 'code', effect: calm ? 'aurora' : 'neonTrails', blend: 'screen', timing: 'loop',
+        params: calm ? { colors: colors.slice(1, 4).length ? colors.slice(1, 4) : undefined, strength: 0.45 }
+          : { colors: colors.slice(1, 4).length ? colors.slice(1, 4) : undefined, count: 5 } },
+      { id: 'back', kind: 'shader', provider: 'code', effect: 'backlight', blend: 'screen', timing: bpm ? 'beat' : 'loop',
+        params: { color: colors[2] || '#ffd27a', bpm: bpm && !calm ? bpm : undefined, strength: 0.4 } },
       { id: 'light', kind: 'shader', provider: 'code', effect: 'lightSweep', blend: 'screen', timing: 'loop',
         params: { color: colors[2] || '#ffffff', strength: 0.18 } },
       ...(bpm && !calm ? [{ id: 'pulse', kind: 'shader', provider: 'code', effect: 'beatPulse', blend: 'normal', timing: 'beat',
@@ -32,7 +37,13 @@ export function fallbackPlan(facts, colors = [], note = null) {
 
 // The renderer's built-in effects (render/scene.html EFFECTS, documented in director/LAYERS.md).
 export const EFFECTS = ['coverParallax', 'sway', 'ripple', 'caustics', 'rays', 'spotlight', 'lightSweep', 'glow', 'flicker',
-  'breathe', 'particles', 'stars', 'rain', 'fog', 'bokeh', 'grain', 'vignette', 'beatPulse'];
+  'breathe', 'particles', 'stars', 'rain', 'fog', 'bokeh', 'grain', 'vignette', 'beatPulse',
+  'neonTrails', 'backlight', 'flock', 'aurora', 'lasers', 'floorTiles', 'vortex', 'warpStars', 'petals'];
+// Heroes: big additive motion across the whole frame. Every plan needs one that always renders (code or a hero
+// shader), because "just the cover moving" is the one look the user hates; a video layer may fail or be blocked.
+export const HEROES = ['neonTrails', 'backlight', 'flock', 'aurora', 'lasers', 'floorTiles', 'vortex', 'warpStars', 'petals',
+  'rain', 'caustics'];
+export const isHero = (l) => l?.kind === 'code' || (l?.kind === 'shader' && HEROES.includes(l.effect));
 export const KINDS = ['plate', 'cutout', 'video', 'still', 'shader', 'code'];
 const BLENDS = ['normal', 'screen', 'multiply', 'overlay', 'lighter', 'soft-light', 'color-dodge', 'lighten', 'darken'];
 // A code layer may only draw: no clocks, randomness, network or page access (the page also hides them).
@@ -96,6 +107,10 @@ export function normalizePlan(plan, albumId) {
   const keep = (Array.isArray(plan.keep) ? plan.keep : []).slice(0, 12).map((m, i) => normalizeMask(m, `keep ${i + 1}`)).filter(Boolean)
     // A sharp keep edge shows as a box when the layers under it move; always soften it a little.
     .map((m) => ({ ...m, feather: Math.max(m.feather, 0.02) }));
+  if (!layers.some(isHero)) {
+    throw new Error(`the plan has no hero: add a code layer or a shader with one of ${HEROES.join(', ')}; `
+      + 'only moving the cover (pan, zoom, parallax, breathe, glow, colour) is not allowed');
+  }
   const out = { ...plan, albumId, idea: String(plan.idea || '').slice(0, 500), layers, keep };
   if (plan.seconds !== undefined) out.seconds = num(plan.seconds, 4, 12, 8);
   return out;

@@ -12,8 +12,11 @@ Top level of the plan, `keep`: a list of masks (same shape format) that are redr
 cover on top of everything. Put every piece of text, every logo and every face in `keep`, unless the idea is
 to move it on purpose (then it moves as a whole with `sway`, it never warps).
 
-The output is square (1080x1080) and tall (1080x1440). The tall one is the square cover scaled up to fill the
-height, so about 12% of each side is cropped. Keep the important motion inside x 0.13..0.87.
+The output is square (1080x1080) and tall (1080x1440). The tall one is a full composition: the factory adds a
+`stage` plate (the cover's world extended up and down to 3:4), the cover sits full width in the middle and melts
+into it, and every hero effect draws across the whole canvas, so a floor, sky, flock or laser show fills the
+extra space. Fractions above 1 or below 0 in `y` reach into that extra space (about -0.17..1.17). If the stage
+could not be made, the tall frame is the square scaled to fill the height (about 12% of each side cropped).
 
 ## kind "shader": a built-in effect
 
@@ -42,6 +45,23 @@ height, so about 12% of each side is cropped. Keep the important motion inside x
 | vignette | darker edges | strength |
 | beatPulse | the whole picture kicks on the beat | bpm, strength (0.005-0.015). Only for clear dance/rock beats. |
 
+### Heroes: big additive motion (every plan needs one; a `code` layer counts too)
+
+Heroes add new things to the picture and move across much of the frame, every second. Sizes are fractions of
+the cover; colours default to neon. Use `blend: "screen"` for the light ones.
+
+| effect | what it does | params |
+|---|---|---|
+| neonTrails | glowing ribbons orbiting a point (a dancer, a logo), sparkles shed from their heads | x, y, radius (0.42), colors [..], count (5), width (7), tail (radians, 2.2), sparkles, strength, cycles, seed |
+| backlight | a big light behind the subject: pulse (on the beat with bpm), turning rays, shock rings racing out | x, y, color, size (0.7), strength (0.6), bpm, count (rays), spin, rays (false = off), rings (false = off), ringsPerLoop |
+| flock | creatures crossing the whole frame with beating wings: bird, bat, butterfly, firefly, fish, note | shape, count (14), colors [..], size (0.035), y, height (band, 0.5), speed, dir ("left"/"right"), flaps, glow, seed |
+| aurora | curtains of coloured light rippling across the sky | colors [..], y (0.1), height (0.45), bands (3), strength (0.5), seed |
+| lasers | club beams sweeping from origins | origins [[x,y], ...] (default two at the bottom corners), colors [..], count (5 per origin), sweep (radians), width, bpm, strength |
+| floorTiles | a light-up dance floor in perspective; tiles light in a travelling pattern (on the beat with bpm) | y (horizon, 0.72), cols, rows, colors [..], density (0.3), spread, vanish (x), bpm or steps, strength |
+| vortex | a galaxy of glowing points turning around a centre | x, y, radius (0.9), colors [..], count (260), arms, twist, tilt, spin, dir ("ccw"), strength |
+| warpStars | flying through space: stars stream out of a point at the viewer | x, y, colors [..], count (220), speed (2), streak, strength |
+| petals | big pieces flutter down and turn: petal, leaf, feather, confetti, paper | shape, count (40), colors [..], size (0.03), speed, wind, dir ("up"), glow, alpha |
+
 ## kind "code": Knight writes the effect
 
 `{"id", "kind": "code", "code": "<JavaScript function body>", "params": {...}, "mask"?, "blend"?}`
@@ -58,17 +78,17 @@ The body runs every frame as `(ctx, t, W, H, loop, P, rng, h)`:
 Not allowed (the plan is refused): Math.random, Date, performance, timers, fetch, network, DOM access, loops
 that could run forever. At most 6000 characters. Keep it cheap: under ~20 ms a frame.
 
-## kind "video": a generated motion layer (slow, uses a daily quota)
+## kind "video": a generated motion hero (slow, uses a daily quota)
 
 `{"id", "kind": "video", "provider": "gemini-app", "prompt": "...", "mask"?}`
 
-A video model animates the exact cover from the prompt. The renderer aligns the video to the cover. Video
-models often redraw the picture (new style, moved text, changed faces), so: mask the video to the region that
-should move (sky, water, hair, smoke...), keep text and faces in `keep`, and ask for small motion with the
-camera locked. Use at most one video layer, and only when code layers can't make the motion (real water,
-fire, hair, cloth, smoke on a photo).
+A video model animates the exact cover from the prompt. The renderer aligns the video to the cover. Ask for BIG
+new motion with the camera locked: lightning, a storm rolling in, fire, smoke pouring, a crowd, a creature
+walking through, the subject dancing. Video models may redraw the picture, so keep text and faces in `keep`
+(unless the subject moving is the idea). Use at most one video layer. It may be blocked (famous people, brands):
+the plan must still have a code or hero-shader layer, so the loop is bold even without the video.
 
-## kinds "plate" and "still": a generated picture (rarely needed)
+## kinds "plate" and "still": a generated picture (rarely needed; the tall `stage` plate is added for you)
 
 `{"id", "kind": "plate", "prompt": "..."}`: an image generated from the cover (for example a clean background
 without the subject). Drifts very slightly. Only when a shader needs something the cover does not have.
