@@ -3,13 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const { fallbackPlan, normalizePlan } = await import('../src/planner.mjs');
 
-test('fallback plan: calm albums get no beat pulse', () => {
-  const p = fallbackPlan({ id: 'X', bpm: 80 }, ['#000', '#111', '#222', '#333']);
+test('fallback plan: calm albums get no beat pulse, the hero varies and skips recent ones', () => {
+  const p = fallbackPlan({ id: 'X', bpm: 80, title: 'T' }, ['#000', '#111', '#222', '#333']);
   assert.equal(p.albumId, 'X');
-  assert.deepEqual(p.layers.map((l) => l.id), ['motion', 'hero', 'back', 'light', 'dust']);
-  assert.equal(p.layers[1].effect, 'aurora');
-  assert.equal(p.layers[3].params.color, '#222');
+  assert.deepEqual(p.layers.map((l) => l.id), ['motion', 'hero', 'light', 'words']);
+  assert.equal(p.layers[2].params.color, '#222');
   assert.ok(normalizePlan(p, 'X'));     // the fallback itself must pass the hero rule
+  const q = fallbackPlan({ id: 'X', bpm: 80 }, [], null, [p.layers[1].effect]);
+  assert.notEqual(q.layers[1].effect, p.layers[1].effect);
+  const heroes = new Set(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => fallbackPlan({ id }, []).layers[1].effect));
+  assert.ok(heroes.size >= 3, 'different albums get different fallback heroes');
 });
 
 test('fallback plan: fast albums pulse on the beat and carry the wish', () => {

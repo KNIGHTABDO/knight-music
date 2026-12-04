@@ -14,6 +14,7 @@ import { render } from './render/render.mjs';
 import { classify } from './classify.mjs';
 import { planFor } from './director.mjs';
 import { critique, critiqueText } from './critic.mjs';
+import { recentHeroes } from './concepts.mjs';
 
 const log = logger('pipeline');
 const MAX_ATTEMPTS = 3;
@@ -150,7 +151,7 @@ export class Worker {
       // Knight looks at the cover and writes the scene himself; if agy is down the template plan follows.
       this.q.progress(job.id, 'Knight is planning the scene', 0.05);
       try {
-        const plan = await planFor(facts, ref, colors, job.note, { signal });
+        const plan = await planFor(facts, ref, colors, job.note, { log: this.q.concepts(), signal });
         this.q.setPlan(job.id, plan);
         this.q.event(job.id, 'info', `Knight's plan: ${plan.idea}`);
         return 'layers';
@@ -164,7 +165,7 @@ export class Worker {
       this.q.progress(job.id, 'waiting for Knight\'s plan', 0.05);
       throw new Later('waiting for Knight\'s plan', 2, 'concept');
     }
-    const plan = normalizePlan(fallbackPlan(facts, colors, job.note), job.album_id);
+    const plan = normalizePlan(fallbackPlan(facts, colors, job.note, recentHeroes(this.q.concepts(), job.album_id)), job.album_id);
     this.q.setPlan(job.id, plan);
     this.q.event(job.id, 'info', `built-in plan: ${plan.idea}`);
     return 'layers';
@@ -306,7 +307,7 @@ export class Worker {
     const facts = albumFacts(job.album_id);
     const plan = JSON.parse(job.plan);
     this.q.progress(job.id, 'Knight is watching the render', 0.95);
-    const c = await critique(dir, ref, facts, plan, { signal, passScore: config.criticPassScore });
+    const c = await critique(dir, ref, facts, plan, { signal, passScore: config.criticPassScore, log: this.q.concepts() });
     const n = (fs.existsSync(triesDir) ? fs.readdirSync(triesDir).filter((d) => /^\d+$/.test(d)).length : 0) + 1;
     const tryDir = path.join(triesDir, String(n));
     fs.mkdirSync(tryDir, { recursive: true });
@@ -314,19 +315,27 @@ export class Worker {
     fs.writeFileSync(path.join(tryDir, 'plan.json'), JSON.stringify(plan, null, 2));
     fs.writeFileSync(path.join(tryDir, 'critique.json'), JSON.stringify(c, null, 2));
     this.q.event(job.id, c.ok ? 'info' : 'warn', `critic, try ${n}: ${c.score}/10${c.problems.length ? ' - ' + c.problems.slice(0, 3).join('; ') : ''}`.slice(0, 600));
+    this.q.setConcept(plan.conceptId, { score: c.score });
     if (!c.ok && n < TRIES) {
+      // Self-healing. A near miss gets a revision (same concept, fixes). A weak score, a repeat or a second failure
+      // means the idea itself is wrong: the concept is rejected (logged, banned for this album) and Knight
+      // rethinks from the album up, with a different idea and a different hero technique.
+      const rethink = c.score <= 4 || n >= 2 || (c.flags || []).some((f) => ['repeat', 'generic_effect', 'off_album'].includes(f));
       try {
-        this.q.progress(job.id, 'Knight is revising the scene', 0.96);
+        this.q.progress(job.id, rethink ? 'Knight is rethinking the idea' : 'Knight is revising the scene', 0.96);
         const colors = await palette(ref).catch(() => []);
-        const next = await planFor(facts, ref, colors, job.note, { critique: critiqueText(c), previousPlan: stripPlan(plan), signal });
+        if (rethink) this.q.setConcept(plan.conceptId, { state: 'rejected' });
+        const next = await planFor(facts, ref, colors, job.note, rethink
+          ? { critique: critiqueText(c), rethink: plan, log: this.q.concepts(), signal }
+          : { critique: critiqueText(c), previousPlan: stripPlan(plan), log: this.q.concepts(), signal });
         this.reuseLayers(job.id, plan, next);
         this.q.setPlan(job.id, next);
-        this.q.event(job.id, 'info', `Knight's revision ${n}: ${next.idea}`);
+        this.q.event(job.id, 'info', `Knight's ${rethink ? 'new idea' : 'revision'} ${n}: ${next.concept || next.idea}`);
         this.q.setState(job.id, 'layers', { progress: 0.1, step: 'layers' });
         return 'layers';
       } catch (e) {
         if (signal?.aborted) throw e;
-        this.q.event(job.id, 'warn', `revision failed (${String(e.message).slice(0, 160)}); keeping the best try`);
+        this.q.event(job.id, 'warn', `${rethink ? 'rethink' : 'revision'} failed (${String(e.message).slice(0, 160)}); keeping the best try`);
       }
     }
     // Put the best try in place (ties go to the later one).
@@ -342,7 +351,11 @@ export class Worker {
       const p = JSON.parse(fs.readFileSync(path.join(triesDir, best.d, 'plan.json'), 'utf8'));
       this.q.setPlan(job.id, p);
     }
-    if (best) this.q.event(job.id, 'info', `best try: ${best.d} (${best.score}/10)`);
+    if (best) {
+      const p = JSON.parse(fs.readFileSync(path.join(triesDir, best.d, 'plan.json'), 'utf8'));
+      this.q.setConcept(p.conceptId, { state: 'published', score: best.score });
+      this.q.event(job.id, 'info', `best try: ${best.d} (${best.score}/10)`);
+    }
     return null;
   }
 
@@ -396,7 +409,7 @@ const TERMINAL = ['published', 'failed', 'blocked', 'retry_later', 'parked', 're
 const ACTIVE_STEP = (s) => (['new', 'concept', 'layers', 'compositing', 'review'].includes(s) ? s : 'new');
 
 /** The plan without bulky bits, for the revision prompt. */
-function stripPlan(p) { const { albumId, by, ...rest } = p; return rest; }
+function stripPlan(p) { const { albumId, by, conceptId, ...rest } = p; return rest; }
 
 function exists(f, min = 1) { try { return fs.statSync(f).size >= min; } catch { return false; } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

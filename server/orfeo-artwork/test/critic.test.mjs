@@ -22,3 +22,15 @@ test('alive: a big object crossing the frame every second is alive', () => {
   assert.ok(m.half >= ALIVE.half, `half ${m.half}`);
   assert.ok(m.minHalf >= ALIVE.minHalf, `minHalf ${m.minHalf}`);
 });
+
+test('judge: generic, off-album and repeat cap the score; just the cover moving caps it at 3', async () => {
+  const { judge } = await import('../src/critic.mjs');
+  assert.equal(judge({ score: 9 }).score, 9);
+  assert.equal(judge({ score: 9 }).ok, true);
+  assert.equal(judge({ score: 9, generic_effect: true }).score, 5);
+  assert.equal(judge({ score: 9, off_album: true }).ok, false);
+  const r = judge({ score: 9 }, { repeat: { why: 'same hero' } });
+  assert.equal(r.score, 5); assert.ok(r.flags.includes('repeat')); assert.match(r.problems[0], /same hero/);
+  assert.equal(judge({ score: 9, just_cover_moving: true }).score, 3);
+  assert.equal(judge({ score: 9 }, { dead: true, hard: ['x'] }).score, 3);
+});

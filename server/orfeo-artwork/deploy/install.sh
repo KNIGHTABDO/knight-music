@@ -21,7 +21,8 @@ command -v ffmpeg >/dev/null || { echo "Need ffmpeg"; exit 1; }
 mkdir -p "$(dirname "$UNIT")"
 sed "s|@DIR@|$DIR|g" "$DIR/deploy/orfeo-artwork.service" > "$UNIT"
 systemctl --user daemon-reload
-systemctl --user enable --now orfeo-artwork.service
+systemctl --user enable orfeo-artwork.service
+systemctl --user restart orfeo-artwork.service   # enable --now leaves an old running copy in place
 sleep 2
 curl -fsS http://127.0.0.1:4535/artwork/v1/health && echo
 

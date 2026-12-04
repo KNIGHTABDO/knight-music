@@ -2,31 +2,55 @@
 // Phase 4 (Knight's brain) hands in richer plans through PUT /jobs/<id>/plan; this is the fallback and the
 // answer to POST /plan until then.
 
-/** A ScenePlan (contract shape). `facts` from navidrome.albumFacts, `colors` from media.palette. */
-export function fallbackPlan(facts, colors = [], note = null) {
+// Fallback heroes, each a different technique family with params from the palette. The pick is by album hash,
+// skipping heroes the concept log says were used lately, so even the fallback never looks the same twice.
+const FALLBACK_HEROES = [
+  ['aurora', (c) => ({ colors: c, strength: 0.5 })],
+  ['neonTrails', (c) => ({ colors: c, count: 5 })],
+  ['smoke', (c) => ({ colors: c, count: 16, density: 0.3 })],
+  ['ink', (c) => ({ colors: c, count: 5, strength: 0.8 })],
+  ['waves', (c) => ({ colors: c, count: 5, y: 0.8 })],
+  ['fireworks', (c) => ({ colors: c, count: 5 })],
+  ['petals', (c) => ({ colors: c, count: 60 })],
+  ['vortex', (c) => ({ colors: c })],
+  ['flock', (c) => ({ color: c[0] })],
+  ['caustics', (c) => ({ color: c[0], strength: 0.4 })],
+  ['lightning', (c) => ({ color: c[0], strikes: 3 })],
+  ['equalizer', (c, bpm) => ({ colors: c, bpm: bpm || 110, style: 'ring' })],
+  ['dancers', (c, bpm) => ({ colors: ['#0a0a0a'], style: bpm && bpm > 100 ? 'dance' : 'walk', bpm: bpm || 100, count: 5, y: 0.97 })],
+  ['warpStars', (c) => ({ colors: c })],
+];
+const hash = (s) => [...String(s || '')].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+
+/** A ScenePlan (contract shape). `facts` from navidrome.albumFacts, `colors` from media.palette.
+ * `avoid` is a list of hero effects used lately (concepts.recentHeroes). */
+export function fallbackPlan(facts, colors = [], note = null, avoid = []) {
   const bpm = facts?.bpm && facts.bpm > 40 && facts.bpm < 220 ? Math.round(facts.bpm) : null;
   const calm = !bpm || bpm < 95;
   const motion = calm ? 'slow drift, gentle breathing light' : 'steady push with a soft pulse on the beat';
   const wish = note ? ` Wish: ${note}.` : '';
+  const pal = colors.slice(1, 4).length ? colors.slice(1, 4) : ['#ffd27a', '#ff4d6d', '#7bdff2'];
+  const free = FALLBACK_HEROES.filter(([e]) => !avoid.includes(e));
+  const pool = free.length ? free : FALLBACK_HEROES;
+  const [hero, params] = pool[hash(facts?.id || facts?.title) % pool.length];
+  const words = [facts?.title, facts?.artist].filter(Boolean).map(String);
   return {
     albumId: facts?.id ?? null,
-    idea: `The cover comes alive: ${motion}.${note ? ' ' + note : ''}`,
+    idea: `Fallback: the cover comes alive with ${hero}: ${motion}.${note ? ' ' + note : ''}`,
+    concept: `fallback ${hero}`,
+    techniques: ['video', hero, 'typography'],
     layers: [
       { id: 'motion', kind: 'video', provider: 'gemini-app', blend: 'normal', timing: 'loop',
         prompt: 'Animate this exact album cover as a seamless loop with big, clearly visible motion every second. Keep the '
           + `subject, colours and any text exactly as they are. ${calm ? 'Flowing, dreamy' : 'Energetic, on the beat'}: `
           + 'add light, weather, particles or creatures moving across the whole frame. No camera cuts, no zoom out.' + wish },
-      { id: 'hero', kind: 'shader', provider: 'code', effect: calm ? 'aurora' : 'neonTrails', blend: 'screen', timing: 'loop',
-        params: calm ? { colors: colors.slice(1, 4).length ? colors.slice(1, 4) : undefined, strength: 0.45 }
-          : { colors: colors.slice(1, 4).length ? colors.slice(1, 4) : undefined, count: 5 } },
-      { id: 'back', kind: 'shader', provider: 'code', effect: 'backlight', blend: 'screen', timing: bpm ? 'beat' : 'loop',
-        params: { color: colors[2] || '#ffd27a', bpm: bpm && !calm ? bpm : undefined, strength: 0.4 } },
+      { id: 'hero', kind: 'shader', provider: 'code', effect: hero, blend: 'screen', timing: 'loop', params: params(pal, bpm) },
       { id: 'light', kind: 'shader', provider: 'code', effect: 'lightSweep', blend: 'screen', timing: 'loop',
         params: { color: colors[2] || '#ffffff', strength: 0.18 } },
+      ...(words.length ? [{ id: 'words', kind: 'shader', provider: 'code', effect: 'typography', blend: 'screen', timing: 'loop',
+        params: { words, style: calm ? 'rise' : 'stamp', size: 0.06, y: 0.86, colors: ['#ffffff'], alpha: 0.75 } }] : []),
       ...(bpm && !calm ? [{ id: 'pulse', kind: 'shader', provider: 'code', effect: 'beatPulse', blend: 'normal', timing: 'beat',
         params: { bpm, strength: 0.012 } }] : []),
-      { id: 'dust', kind: 'shader', provider: 'code', effect: 'particles', blend: 'screen', timing: 'loop',
-        params: { color: colors[3] || colors[2] || '#ffffff', count: 40 } },
     ],
     motion: { camera: calm ? 'slow push' : 'push', beat: bpm ? `${bpm} BPM` : null },
     loop: 'crossfade 1s',
@@ -38,11 +62,12 @@ export function fallbackPlan(facts, colors = [], note = null) {
 // The renderer's built-in effects (render/scene.html EFFECTS, documented in director/LAYERS.md).
 export const EFFECTS = ['coverParallax', 'sway', 'ripple', 'caustics', 'rays', 'spotlight', 'lightSweep', 'glow', 'flicker',
   'breathe', 'particles', 'stars', 'rain', 'fog', 'bokeh', 'grain', 'vignette', 'beatPulse',
-  'neonTrails', 'backlight', 'flock', 'aurora', 'lasers', 'floorTiles', 'vortex', 'warpStars', 'petals'];
+  'neonTrails', 'backlight', 'flock', 'aurora', 'lasers', 'floorTiles', 'vortex', 'warpStars', 'petals',
+  'typography', 'lightning', 'smoke', 'shatter', 'glitch', 'dancers', 'waves', 'fireworks', 'ink', 'equalizer'];
 // Heroes: big additive motion across the whole frame. Every plan needs one that always renders (code or a hero
 // shader), because "just the cover moving" is the one look the user hates; a video layer may fail or be blocked.
 export const HEROES = ['neonTrails', 'backlight', 'flock', 'aurora', 'lasers', 'floorTiles', 'vortex', 'warpStars', 'petals',
-  'rain', 'caustics'];
+  'rain', 'caustics', 'typography', 'lightning', 'smoke', 'shatter', 'glitch', 'dancers', 'waves', 'fireworks', 'ink', 'equalizer'];
 export const isHero = (l) => l?.kind === 'code' || (l?.kind === 'shader' && HEROES.includes(l.effect));
 export const KINDS = ['plate', 'cutout', 'video', 'still', 'shader', 'code'];
 const BLENDS = ['normal', 'screen', 'multiply', 'overlay', 'lighter', 'soft-light', 'color-dodge', 'lighten', 'darken'];
@@ -112,6 +137,9 @@ export function normalizePlan(plan, albumId) {
       + 'only moving the cover (pan, zoom, parallax, breathe, glow, colour) is not allowed');
   }
   const out = { ...plan, albumId, idea: String(plan.idea || '').slice(0, 500), layers, keep };
+  for (const k of ['concept', 'why', 'signature']) if (plan[k] !== undefined) out[k] = String(plan[k]).slice(0, 600);
+  if (plan.techniques !== undefined) out.techniques = (Array.isArray(plan.techniques) ? plan.techniques : [plan.techniques])
+    .map((x) => String(x).toLowerCase().trim().slice(0, 40)).filter(Boolean).slice(0, 12);
   if (plan.seconds !== undefined) out.seconds = num(plan.seconds, 4, 12, 8);
   return out;
 }

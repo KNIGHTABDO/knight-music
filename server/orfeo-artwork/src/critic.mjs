@@ -1,7 +1,10 @@
 // The zero-slop critic. Two parts:
 //  1. numbers: is anything moving, is the loop seam invisible, did the picture drift away from the cover?
-//  2. Knight's eyes: agy watches square.mp4 + tall.mp4 next to cover.jpg and the BAR loops and scores it 0-10.
-// The numbers catch the obvious failures for free; the eyes catch slop (warped text, redrawn faces, cheap effects).
+//  2. Knight's eyes: agy watches square.mp4 + tall.mp4 next to cover.jpg and scores it 0-10 on the critic's OWN rules
+//     (alive every second, original, fits this album, a fan would love it, no static, no generic effect).
+//     He never compares with reference videos: the goal is art made for this album, not a copy of an old loop.
+// The numbers catch the obvious failures for free; the eyes catch slop, generic effects and ideas that miss the album.
+// The concept log adds a third check: a plan that repeats another album's idea or look is capped.
 import { agyTurn, json } from './agy.mjs';
 import { grayFrame, ffmpeg } from './media.mjs';
 import { NICE } from './gentle.mjs';
@@ -11,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logger } from './log.mjs';
+import { repeatOf, logText } from './concepts.mjs';
+import { HEROES } from './planner.mjs';
 
 const run = promisify(execFile);
 const log = logger('critic');
@@ -61,7 +66,8 @@ export async function metrics(video, cover) {
  * How much of the picture really lives. cover: share of cells whose brightness swings > 32 over the loop.
  * half: mean share of cells that changed > 10 against half a second earlier. minHalf: the same, for the
  * weakest second (every second must be alive). A global color breathe fools low thresholds; these do not.
- * Calibrated on the BAR loops: Billie Jean 0.60/0.30; Brad Sucks and netBloc ~0.05/0.04; Phase 4 static ~0.
+ * Calibrated on the old Flow loops (only as the motion minimum): Billie Jean 0.60/0.30; Brad Sucks and netBloc
+ * ~0.05/0.04; Phase 4 static ~0.
  */
 export function alive(f, fps = 30) {
   const n = f[0].length, lag = Math.round(fps / 2);
@@ -101,42 +107,60 @@ export function numberProblems(m) {
   return p;
 }
 
-const BAR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'director', 'bar');
-
-const PROMPT = (facts, plan, m, bars) => `You are the strictest critic of animated album covers in the world. In this folder:
-cover.jpg = the real album cover. square.mp4 and tall.mp4 = the animated loops made from it (1:1 and 3:4, they repeat forever).
-${bars.map((b) => `${b}`).join(', ')} = THE BAR: reference loops the owner likes. The new loop must be MORE alive and MORE
-creative than them, not equal.
-Album: "${facts.name}" by ${facts.artist}${facts.genre ? ` (${facts.genre})` : ''}.
-The idea was: ${plan.idea || '(none)'}
-Measured exactly (trust these numbers): ${Math.round((m.cover || 0) * 100)}% of the frame really changes over the loop,
+const PROMPT = (facts, plan, m, logTxt) => `You are the critic of a fully automated artwork factory. Nobody checks what you pass:
+it goes straight onto the listener's lock screen and Now Playing. You protect them from slop and from boring.
+In this folder: cover.jpg = the real album cover. square.mp4 and tall.mp4 = the animated loops made from it (1:1 and 3:4,
+they repeat forever).
+Album: "${facts.name}" by ${facts.artist}${facts.genre ? ` (${facts.genre})` : ''}${facts.year ? `, ${facts.year}` : ''}.
+${facts.lyrics ? `Lyrics (excerpt):\n${facts.lyrics}\n` : ''}The concept was: ${plan.concept || plan.idea || '(none)'}
+${plan.why ? `Why it fits (the planner's words): ${plan.why}\n` : ''}Measured exactly (trust these numbers): ${Math.round((m.cover || 0) * 100)}% of the frame really changes over the loop,
 ${Math.round((m.half || 0) * 100)}% changes visibly every half second (the weakest second ${Math.round((m.minHalf || 0) * 100)}%);
 loop seam ${m.seam}x a normal step (below 3 the restart is NOT visible, do not report a seam); drift from the cover ${m.drift}.
 
-The owner's words about a failed loop: "all static, no creativity at all, it's just moving something from the image cover,
-0/10000". He wants: a bold idea that ADDS something new and big (light, particles, weather, creatures or objects moving,
-the scene coming alive), a hero element covering a large part of the frame, clearly moving EVERY second.
+What other albums already got (the concept log):
+${logTxt}
 
-Watch square.mp4 and tall.mp4 to the end, then the BAR loops, then cover.jpg. Score harshly:
-- 0-3: a viewer could say "it's just the cover moving": pan, zoom, parallax, breathing, color shifts, a small sway, a faint
-  shimmer, tiny particles, or anything subtle or static. Also broken: flicker, a visible restart, warped text or faces.
-- 4-6: something new is added, but it is small, weak, generic (random sparkles pasted on), or only alive part of the time.
-- 7-8: a bold idea that fits the album, a big hero element alive every second, clean, at least as good as the BAR.
-- 9-10: clearly better than the BAR: surprising, beautiful, the whole scene comes alive, a fan would screenshot it.
-Also slop at any level: warped or doubled text or logos, faces that melt or change, smears, hard mask edges, black bars,
-empty borders, the tall version looking like a stretched or cropped square with bands.
+Watch square.mp4 and tall.mp4 to the end, then cover.jpg. Judge on these rules, each one on its own:
+1. ALIVE EVERY SECOND: something big clearly moves in every second of the loop. No still stretches, no slow drifting only.
+2. NOT JUST THE COVER MOVING: pan, zoom, parallax, breathing, colour shifts, a sway or a faint shimmer alone = fail.
+3. ORIGINAL: an idea of its own, not a stock effect pasted on (random sparkles, generic neon lines, a lens flare, the
+   same look as an album in the log). A repeat of the log is a fail even if it looks good.
+4. FITS THIS ALBUM: the idea grows from something real in this album (a detail of the cover, the title, a lyric, the
+   genre, the era, the mood). Swap test: if the same animation would fit any random album equally well, it is generic.
+5. A FAN WOULD LOVE IT: beautiful, surprising, they would screenshot it or show it to a friend.
+6. CLEAN: no warped or doubled text or logos, faces that melt or change, smears, hard mask edges, black bars, empty
+   borders; the tall version is a real composition, not a stretched or cropped square with bands.
+Score: 0-3 dead or broken or just the cover moving; 4-5 alive but generic, off-album or a repeat; 6 good but safe;
+7-8 alive every second, original, clearly about this album, clean; 9-10 a fan would screenshot it.
 
 Reply with only JSON:
-{"score": 0-10, "ok": true or false, "just_cover_moving": true or false,
+{"score": 0-10, "ok": true or false, "just_cover_moving": true or false, "generic_effect": true or false,
+ "off_album": true or false, "repeat": true or false,
  "problems": ["each concrete problem, where and when"], "good": ["what works"],
- "fix": "concrete instructions for the next plan: which BIG new element to add or change, where, how fast"}`;
+ "fix": "concrete instructions for the next plan; if the idea itself is weak, say so and say why"}`;
+
+/** Score caps from the verdict flags, the numbers and the concept log. Pure (tested). */
+export function judge(verdict, { hard = [], dead = false, repeat = null, passScore = 7 } = {}) {
+  let score = Math.max(0, Math.min(10, Number(verdict.score) || 0));
+  const flags = ['just_cover_moving', 'generic_effect', 'off_album', 'repeat'].filter((f) => verdict[f] === true);
+  if (repeat && !flags.includes('repeat')) flags.push('repeat');
+  if (dead) flags.push('dead');
+  if (flags.includes('just_cover_moving')) score = Math.min(score, 3);
+  if (flags.some((f) => ['generic_effect', 'off_album', 'repeat'].includes(f))) score = Math.min(score, 5);
+  if (hard.length) score -= 2;
+  if (dead) score = Math.min(score, 3);
+  score = Math.max(0, score);
+  const problems = [...(repeat ? [`repeats another album: ${repeat.why}`] : []), ...hard,
+    ...(Array.isArray(verdict.problems) ? verdict.problems.map(String) : [])].slice(0, 12);
+  return { score, ok: score >= passScore && !hard.length && !repeat, flags, problems };
+}
 
 /**
- * Judges one render (square and tall). Returns {score, ok, problems, good, fix, metrics}. The numbers are a hard gate:
- * a loop where too little of the frame lives scores 3 at most, whatever agy says. If agy fails, the numbers decide
- * (passScore when they find nothing, else 3) so a broken critic never blocks the queue.
+ * Judges one render (square and tall). Returns {score, ok, flags, problems, good, fix, metrics}. The numbers are a
+ * hard gate: a loop where too little of the frame lives scores 3 at most, whatever agy says. If agy fails, the numbers
+ * decide (passScore when they find nothing, else 3) so a broken critic never blocks the queue. `log` = queue.concepts().
  */
-export async function critique(dir, cover, facts, plan, { signal, passScore = 7 } = {}) {
+export async function critique(dir, cover, facts, plan, { signal, passScore = 7, log: conceptLog = [] } = {}) {
   const video = path.join(dir, 'square.mp4'), tallVideo = path.join(dir, 'tall.mp4');
   const m = await metrics(video, cover);
   const hard = numberProblems(m);
@@ -146,6 +170,7 @@ export async function critique(dir, cover, facts, plan, { signal, passScore = 7 
       for (const p of numberProblems(t)) if (/frame|motion|second|seam/.test(p)) hard.push(`tall: ${p}`); }
   }
   const dead = hard.some((p) => /really changes|visible motion|nearly frozen|still picture/.test(p));
+  const repeat = repeatOf({ ...plan, albumId: plan.albumId ?? facts.id }, conceptLog.filter((c) => c.id !== plan.conceptId), HEROES);
   let verdict;
   try {
     // Short low-bitrate copies keep the upload small; agy watches them fine.
@@ -160,30 +185,22 @@ export async function critique(dir, cover, facts, plan, { signal, passScore = 7 
         await ffmpeg(['-i', tallVideo, '-vf', 'scale=540:720', '-c:v', 'libx264', '-crf', '26', '-preset', 'veryfast', '-an', st], { signal });
         files['tall.mp4'] = st;
       }
-      const bars = fs.existsSync(BAR) ? fs.readdirSync(BAR).filter((f) => f.endsWith('.mp4')) : [];
-      for (const b of bars) files[`bar-${b}`] = path.join(BAR, b);
-      verdict = json(await agyTurn(PROMPT(facts, plan, m, bars.map((b) => `bar-${b}`)), { files, signal }));
+      verdict = json(await agyTurn(PROMPT(facts, plan, m, logText(conceptLog, facts.id, 20)), { files, signal }));
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   } catch (e) {
     if (signal?.aborted) throw e;
     log.warn('agy critic failed; the numbers decide', e.message);
     verdict = { score: hard.length ? 3 : passScore, problems: [], fix: '', note: `critic unavailable: ${e.message.slice(0, 120)}` };
   }
-  let score = Math.max(0, Math.min(10, Number(verdict.score) || 0));
-  if (verdict.just_cover_moving === true) score = Math.min(score, 3);
-  if (hard.length) score -= 2;
-  if (dead) score = Math.min(score, 3);
-  score = Math.max(0, score);
-  const problems = [...hard, ...(Array.isArray(verdict.problems) ? verdict.problems.map(String) : [])].slice(0, 12);
-  const out = { score, ok: score >= passScore && !hard.length, problems,
-    good: Array.isArray(verdict.good) ? verdict.good.map(String).slice(0, 6) : [], fix: String(verdict.fix || ''),
+  const j = judge(verdict, { hard, dead, repeat, passScore });
+  const out = { ...j, good: Array.isArray(verdict.good) ? verdict.good.map(String).slice(0, 6) : [], fix: String(verdict.fix || ''),
     metrics: m, ...(verdict.note ? { note: verdict.note } : {}) };
-  log.info(`score ${out.score} ok=${out.ok}`, problems.slice(0, 3).join(' | '));
+  log.info(`score ${out.score} ok=${out.ok} ${out.flags.join(',')}`, out.problems.slice(0, 3).join(' | '));
   return out;
 }
 
 /** The critique as plain text for the director's revision. */
 export function critiqueText(c) {
-  return [`Score ${c.score}/10.`, c.problems.length ? `Problems:\n- ${c.problems.join('\n- ')}` : '',
+  return [`Score ${c.score}/10.`, c.flags?.length ? `Flags: ${c.flags.join(', ')}` : '', c.problems.length ? `Problems:\n- ${c.problems.join('\n- ')}` : '',
     c.good.length ? `What works: ${c.good.join('; ')}` : '', c.fix ? `Fix: ${c.fix}` : ''].filter(Boolean).join('\n');
 }

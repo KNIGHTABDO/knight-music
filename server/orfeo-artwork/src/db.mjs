@@ -3,6 +3,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { lookOf, heroOf } from './concepts.mjs';
+import { HEROES } from './planner.mjs';
 
 export const ACTIVE = ['new', 'concept', 'layers', 'compositing', 'review'];
 export const STATES = [...ACTIVE, 'rendering_remote', 'published', 'retry_later', 'blocked', 'failed'];
@@ -44,6 +46,10 @@ export class Queue {
       CREATE INDEX IF NOT EXISTS render_tasks_state ON render_tasks(state, id);
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, job_id INTEGER, level TEXT, message TEXT);
+      CREATE TABLE IF NOT EXISTS concepts (
+        id INTEGER PRIMARY KEY, album_id TEXT NOT NULL, job_id INTEGER, album TEXT, concept TEXT, look TEXT NOT NULL,
+        hero TEXT, state TEXT NOT NULL DEFAULT 'planned', score INTEGER, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS concepts_album ON concepts(album_id, id);
     `);
   }
 
@@ -94,7 +100,13 @@ export class Queue {
 
   active() { return this.q(`SELECT * FROM jobs WHERE lease_until > ? ORDER BY id`).all(now()); }
 
+  /** Every new plan also goes into the concept log (once: it carries its conceptId from then on). */
   setPlan(id, plan) {
+    if (plan && plan.conceptId === undefined) {
+      const job = this.q('SELECT album_id, album FROM jobs WHERE id=?').get(id);
+      if (job) plan = { ...plan, conceptId: this.logConcept({ albumId: job.album_id, jobId: id, album: job.album,
+        concept: plan.concept || plan.idea, look: lookOf(plan), hero: heroOf(plan, HEROES) }) };
+    }
     this.q('UPDATE jobs SET plan=?, idea=?, updated_at=? WHERE id=?').run(JSON.stringify(plan), plan.idea || null, now(), id);
   }
 
@@ -267,5 +279,22 @@ export class Queue {
     return jobId
       ? this.q('SELECT * FROM events WHERE job_id=? ORDER BY id DESC LIMIT ?').all(jobId, limit)
       : this.q('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(limit);
+  }
+
+  // ---- the concept log: every idea Knight planned, so no two albums get the same idea or look (concepts.mjs)
+
+  logConcept({ albumId, jobId = null, album = null, concept, look, hero = null, state = 'planned', score = null }) {
+    return Number(this.q(`INSERT INTO concepts(album_id, job_id, album, concept, look, hero, state, score, created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(albumId, jobId, album, String(concept || '').slice(0, 600), JSON.stringify(look || []),
+      hero, state, score, now()).lastInsertRowid);
+  }
+  setConcept(id, fields) {
+    if (!id) return;
+    const keys = Object.keys(fields).filter((k) => ['state', 'score'].includes(k));
+    if (keys.length) this.q(`UPDATE concepts SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`).run(...keys.map((k) => fields[k]), id);
+  }
+  concepts({ limit = 200 } = {}) {
+    return this.q('SELECT * FROM concepts ORDER BY id DESC LIMIT ?').all(limit)
+      .map((r) => ({ ...r, look: (() => { try { return JSON.parse(r.look); } catch { return []; } })() }));
   }
 }

@@ -212,7 +212,7 @@ export function createServer({ queue, worker, colab }) {
         items.push({ facts, coverRef: ref, colors: await palette(ref).catch(() => []) });
       }
       let plans = {};
-      try { plans = await planMany(items); } catch (e) { queue.event(null, 'warn', `batch: Knight could not plan ${part.length} albums: ${e.message}`); }
+      try { plans = await planMany(items, { log: queue.concepts() }); } catch (e) { queue.event(null, 'warn', `batch: Knight could not plan ${part.length} albums: ${e.message}`); }
       for (const [id, row] of part) {
         const job = queue.enqueue({ albumId: id, album: row.name, artist: row.album_artist, note: b.note || null,
           priority: priorityOf(b.priority), source: String(b.source || 'knight') });

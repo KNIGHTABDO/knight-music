@@ -70,7 +70,7 @@ export function album(id) {
 export function albumFacts(id) {
   const row = album(id);
   if (!row) return extraAlbum(id);
-  const tracks = open().prepare(`SELECT title, artist, duration, bpm, genre FROM media_file
+  const tracks = open().prepare(`SELECT title, artist, duration, bpm, genre, lyrics FROM media_file
       WHERE album_id=? AND missing=0 ORDER BY disc_number, track_number`).all(id);
   const bpms = tracks.map((t) => t.bpm).filter((b) => b > 0).sort((a, b) => a - b);
   const plays = open().prepare(`SELECT COALESCE(SUM(play_count),0) n FROM annotation WHERE item_type='album' AND item_id=?`).get(id).n;
@@ -81,9 +81,26 @@ export function albumFacts(id) {
     bpm: bpms.length ? bpms[bpms.length >> 1] : null,
     plays, trackCount: tracks.length,
     tracks: tracks.slice(0, 40).map((t) => ({ title: t.title, artist: t.artist, seconds: Math.round(t.duration), bpm: t.bpm || null })),
+    lyrics: lyricsExcerpt(tracks),
     cover: cover ? { path: cover.path, embedded: cover.embedded } : null,
     animatedCoverInFolder: hasAnimatedCoverFile(row),
   };
+}
+
+/** A short lyrics excerpt for the brain: a few lines from the first tracks that have lyrics (Navidrome stores
+ *  embedded/sidecar lyrics as JSON [{lang, line:[{start,value}], synced}] or plain text). Null when there are none. */
+export function lyricsExcerpt(tracks, { songs = 3, lines = 10, chars = 1500 } = {}) {
+  const out = [];
+  for (const t of tracks || []) {
+    if (out.length >= songs) break;
+    const raw = t.lyrics; if (!raw || raw.length < 20) continue;
+    const j = json(raw, null);
+    const text = Array.isArray(j) ? (j[0]?.line || []).map((x) => x.value) : String(raw).split('\n');
+    const ls = text.map((x) => String(x || '').replace(/^\[[\d:.]+\]\s*/, '').trim()).filter((x) => x && x.length > 2);
+    if (ls.length < 3) continue;
+    out.push(`"${t.title}": ${[...new Set(ls)].slice(0, lines).join(' / ')}`);
+  }
+  return out.length ? out.join('\n').slice(0, chars) : null;
 }
 
 /** All present albums, most played first. */

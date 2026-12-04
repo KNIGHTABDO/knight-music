@@ -61,8 +61,27 @@ the cover; colours default to neon. Use `blend: "screen"` for the light ones.
 | vortex | a galaxy of glowing points turning around a centre | x, y, radius (0.9), colors [..], count (260), arms, twist, tilt, spin, dir ("ccw"), strength |
 | warpStars | flying through space: stars stream out of a point at the viewer | x, y, colors [..], count (220), speed (2), streak, strength |
 | petals | big pieces flutter down and turn: petal, leaf, feather, confetti, paper | shape, count (40), colors [..], size (0.03), speed, wind, dir ("up"), glow, alpha |
+| typography | kinetic words: the title, a lyric line, a word from the cover's world | words [..] or text, style (rise, stamp, orbit, scroll, type), x, y, size, colors [..], weight, font, glow, alpha, radius (orbit), rows (scroll), seed |
+| lightning | bolts strike at set moments of the loop, the sky flashes | strikes (3), x (where they land, or random), length, color, flash (sky flash strength), seed |
+| smoke | big rolling smoke or cloud masses drifting across the whole frame | colors [..], count (18), size, y, height, speed, dir, density, seed |
+| shatter | morphing: the picture breaks into tiles that fly apart and snap back together | tiles (8 per side), spread, hold (fraction of the loop it stays whole), gap (colour behind), seed |
+| glitch | RGB split and torn slices that hit on the beat | bpm (120), every (beats between hits, 2), strength |
+| dancers | characters: jointed silhouette figures walking, running or dancing | style (walk, dance), count (4), colors [..], y (feet line), height (figure size), speed, stride, bpm, glow, seed |
+| waves | rolling ocean waves or sound waves sliding across the frame | colors [..], count (5), y, amp, waves (crests per width), width, gap, fill (true = solid sea), alpha |
+| fireworks | bursts that bloom and fall in sparks, at set moments of the loop | count (5), colors [..], y, size, sparks (48), life, cycles, seed |
+| ink | ink or paint blooms that spread, swirl and fade | colors [..], count (6), x, y, size, strength, seed |
+| equalizer | spectrum bars or a circular visualiser bouncing on the tempo | style (bars, ring), bars (32), bpm (120), colors [..], x, y, height, radius, glow, alpha, seed |
 
-## kind "code": Knight writes the effect
+Effects are tools, not looks. No effect is "the" effect for a genre. Two albums must never get the same hero with
+the same look (the concept log refuses it), so combine families: one from light, one from matter (smoke, ink,
+weather, waves, petals), one from life (flock, dancers, typography), one from the picture itself (shatter, glitch,
+sway), or write your own `code` layer.
+
+## kind "code": Knight writes the effect (the main creative tool)
+
+The built-in effects cover common ideas. The idea that belongs to ONE album usually needs its own drawing:
+a shape from the cover, a symbol from the lyrics, an object from the title. Prefer a `code` hero when the
+concept names something no effect above draws.
 
 `{"id", "kind": "code", "code": "<JavaScript function body>", "params": {...}, "mask"?, "blend"?}`
 
