@@ -128,6 +128,10 @@ async def render_task(browser, task, enc, channel, scene_url):
         data = await asyncio.to_thread(api_retry, 'GET', f'/render/tasks/{tid}/files/{name}', None, True)
         with open(os.path.join(d, name), 'wb') as f:
             f.write(data)
+    # Fresh scene.html per task: a long-running worker must never render with an old toolbox.
+    with open(os.path.join(d, 'scene.html'), 'wb') as f:
+        f.write(await asyncio.to_thread(api_retry, 'GET', '/render/scene.html', None, True))
+    scene_url = f'file://{d}/scene.html'
     scene = task['scene']
     for l in scene['layers']:
         if l.get('src') and channel is None and l.get('type') == 'video' and not l['src'].endswith('.webm'):
