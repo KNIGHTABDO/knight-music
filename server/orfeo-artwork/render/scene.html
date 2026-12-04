@@ -634,10 +634,10 @@ async function draw(ctx, t) {
   S.zoom = zoomAt(t); underSrc = ctx.canvas;
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  if (STAGE) {                                          // tall: the stage world first, the cover melts into it
-    ctx.save(); await drawLayer(ctx, t, STAGE); ctx.restore();
-    feathered(ctx, S.zoom, 0, (c) => cover(c, media.get('__cover'), S.zoom));
-  } else cover(ctx, media.get('__cover'), S.zoom);        // the still cover is always underneath
+  // Tall with a stage: the plate IS the picture (the cover recomposed for 3:4, no title text), so the square cover
+  // is not pasted over it and keep regions (which would bring the text back) are skipped.
+  if (STAGE) { ctx.save(); await drawLayer(ctx, t, STAGE); ctx.restore(); }
+  else cover(ctx, media.get('__cover'), S.zoom);        // the still cover is always underneath
   for (const l of S.layers) {
     if (l.stage) continue;                              // drawn above (tall) or not at all (square)
     // A masked light effect is drawn alone, so its own 'screen' must happen when it lands on the picture.
@@ -656,7 +656,7 @@ async function draw(ctx, t) {
     ctx.save(); ctx.globalCompositeOperation = blend; ctx.globalAlpha = l.opacity ?? 1; ctx.drawImage(scratch, 0, 0); ctx.restore();
   }
   // Keep regions: text, faces, logos come back pixel-exact from the still cover, on top of everything.
-  for (const k of S.keep || []) {
+  for (const k of STAGE ? [] : S.keep || []) {
     const sc = scratch.getContext('2d');
     sc.save(); sc.globalCompositeOperation = 'copy'; cover(sc, media.get('__cover'), S.zoom); sc.restore();
     sc.save(); sc.globalCompositeOperation = 'destination-in'; sc.drawImage(drawMask({ feather: 0.006, ...k }, W, H), 0, 0); sc.restore();

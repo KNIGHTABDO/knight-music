@@ -21,6 +21,17 @@ must stand on its own: original, alive, and made for THIS album. There is no tem
 6. **The cover stays itself.** Text, logos and faces stay sharp in `keep` unless moving them is the idea (then
    they move as a whole, never warped).
 
+## How bold is bold (the critic measures this)
+
+Faint is the most common failure: a good idea drawn at 10% opacity reads as a still cover.
+- At least 10% of the frame must visibly change every half second, and no second may be nearly frozen.
+- The hero covers at least a third of the frame and is clearly visible at all times: peak alpha 0.6-1, strokes
+  and shapes big enough to read on a phone (lines 6+ px, objects 5%+ of the frame).
+- Place things where they show: inside the frame (0..1, or the tall's extra space), over dark or empty areas,
+  not hidden behind the subject or off the edge.
+- Use `screen` or `lighter` for light on dark covers; `normal` with solid colour on light covers (screen on
+  white shows nothing).
+
 ## How to work
 
 1. **Study the album.** Look at cover.jpg closely: what is in it, where (fractions, 0..1 from the top left),

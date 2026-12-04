@@ -107,6 +107,38 @@ export function numberProblems(m) {
   return p;
 }
 
+/**
+ * Tall framing, proved by numbers. `tall` = a w x h grey frame of tall.mp4, `crop` = the same moment of square.mp4
+ * centre-cropped to 3:4 at the same size. Pure (tested). The tall must be its own scene: no flat bands above or
+ * below, no hard edge where a square was pasted in, and not just the square cropped down the middle.
+ */
+export function framingProblems(tall, crop, w, h) {
+  const p = [], row = (y) => { let s = 0; for (let x = 0; x < w; x++) s += tall[y * w + x]; return s / w; };
+  const flat = (y0, y1) => { let s = 0, s2 = 0, n = 0;
+    for (let y = y0; y < y1; y++) for (let x = 0; x < w; x++) { const v = tall[y * w + x]; s += v; s2 += v * v; n++; }
+    return s / n < 16 && Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)) < 4; };   // a black bar (a plain white sky is fine)
+  const band = Math.max(2, Math.round(h * 0.1));
+  if (flat(0, band) || flat(h - band, h)) p.push('tall: a black band above or below the picture: extend the scene into the whole 3:4 frame');
+  // A square pasted into the tall frame leaves a horizontal step at 1/8 and 7/8 of the height.
+  const steps = []; for (let y = 1; y < h; y++) steps.push(Math.abs(row(y) - row(y - 1)));
+  const med = [...steps].sort((a, b) => a - b)[steps.length >> 1] || 0;
+  const edge = [Math.round(h / 8), Math.round(h * 7 / 8)].some((y) => [y - 1, y, y + 1].some((k) => steps[k - 1] > Math.max(14, med * 5)));
+  if (edge) p.push('tall: a hard horizontal edge where the square meets the added space: the tall is a square plus bands');
+  if (crop) { let d = 0; for (let i = 0; i < w * h; i++) d += Math.abs(tall[i] - crop[i]);
+    if (d / (w * h) < 6) p.push('tall: it is only the square cropped in the middle (title and edges cut): compose a real 3:4 scene'); }
+  return p;
+}
+
+/** framingProblems() on the first frame of the two videos. */
+export async function tallFraming(tallVideo, squareVideo) {
+  const w = 54, h = 72, tall = await grayFrame(tallVideo, w, h, 0.5);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orfeo-crop-')), c = path.join(dir, 'crop.png');
+  try {
+    await ffmpeg(['-ss', '0.5', '-i', squareVideo, '-frames:v', '1', '-vf', 'crop=ih*3/4:ih', c]);
+    return framingProblems(tall, await grayFrame(c, w, h), w, h);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 const PROMPT = (facts, plan, m, logTxt) => `You are the critic of a fully automated artwork factory. Nobody checks what you pass:
 it goes straight onto the listener's lock screen and Now Playing. You protect them from slop and from boring.
 In this folder: cover.jpg = the real album cover. square.mp4 and tall.mp4 = the animated loops made from it (1:1 and 3:4,
@@ -129,24 +161,29 @@ Watch square.mp4 and tall.mp4 to the end, then cover.jpg. Judge on these rules, 
    genre, the era, the mood). Swap test: if the same animation would fit any random album equally well, it is generic.
 5. A FAN WOULD LOVE IT: beautiful, surprising, they would screenshot it or show it to a friend.
 6. CLEAN: no warped or doubled text or logos, faces that melt or change, smears, hard mask edges, black bars, empty
-   borders; the tall version is a real composition, not a stretched or cropped square with bands.
+   borders.
+7. THE TALL IS ITS OWN SCENE (look at tall.mp4 alone): a full-frame 3:4 composition with the subject big and centred
+   and the world extended above and below (sky, floor, reflection), with the hero motion using that space. Fail it
+   (tall_framing true) for: bands above or below, a square pasted in the middle, a plain centre crop of the square,
+   or text or a logo cut off at an edge.
 Score: 0-3 dead or broken or just the cover moving; 4-5 alive but generic, off-album or a repeat; 6 good but safe;
 7-8 alive every second, original, clearly about this album, clean; 9-10 a fan would screenshot it.
 
 Reply with only JSON:
 {"score": 0-10, "ok": true or false, "just_cover_moving": true or false, "generic_effect": true or false,
- "off_album": true or false, "repeat": true or false,
+ "off_album": true or false, "repeat": true or false, "tall_framing": true or false,
  "problems": ["each concrete problem, where and when"], "good": ["what works"],
  "fix": "concrete instructions for the next plan; if the idea itself is weak, say so and say why"}`;
 
 /** Score caps from the verdict flags, the numbers and the concept log. Pure (tested). */
 export function judge(verdict, { hard = [], dead = false, repeat = null, passScore = 7 } = {}) {
   let score = Math.max(0, Math.min(10, Number(verdict.score) || 0));
-  const flags = ['just_cover_moving', 'generic_effect', 'off_album', 'repeat'].filter((f) => verdict[f] === true);
+  const flags = ['just_cover_moving', 'generic_effect', 'off_album', 'repeat', 'tall_framing'].filter((f) => verdict[f] === true);
   if (repeat && !flags.includes('repeat')) flags.push('repeat');
   if (dead) flags.push('dead');
   if (flags.includes('just_cover_moving')) score = Math.min(score, 3);
   if (flags.some((f) => ['generic_effect', 'off_album', 'repeat'].includes(f))) score = Math.min(score, 5);
+  if (flags.includes('tall_framing')) score = Math.min(score, 6);
   if (hard.length) score -= 2;
   if (dead) score = Math.min(score, 3);
   score = Math.max(0, score);
@@ -168,6 +205,7 @@ export async function critique(dir, cover, facts, plan, { signal, passScore = 7,
     const t = await metrics(tallVideo, cover).catch(() => null);
     if (t) { m.tall = { cover: t.cover, half: t.half, minHalf: t.minHalf, seam: t.seam };
       for (const p of numberProblems(t)) if (/frame|motion|second|seam/.test(p)) hard.push(`tall: ${p}`); }
+    hard.push(...await tallFraming(tallVideo, video).catch((e) => { log.warn('tall framing check failed', e.message); return []; }));
   }
   const dead = hard.some((p) => /really changes|visible motion|nearly frozen|still picture/.test(p));
   const repeat = repeatOf({ ...plan, albumId: plan.albumId ?? facts.id }, conceptLog.filter((c) => c.id !== plan.conceptId), HEROES);

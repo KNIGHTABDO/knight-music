@@ -94,6 +94,9 @@ The body runs every frame as `(ctx, t, W, H, loop, P, rng, h)`:
 - `h.cover(zoom, dx, dy)`: draws the still cover. `h.under()`: a canvas with everything drawn so far.
 - `h.hexA('#rrggbb', alpha)`, `h.beat(bpm)`: 0..1 position inside the current beat, `h.TAU`.
 
+Draw boldly: alpha 0.6-1 at the peak, big shapes, real contrast against the cover under it. A faint code layer
+is the most common reason a loop fails.
+
 Not allowed (the plan is refused): Math.random, Date, performance, timers, fetch, network, DOM access, loops
 that could run forever. At most 6000 characters. Keep it cheap: under ~20 ms a frame.
 

@@ -31,9 +31,13 @@ class Later extends Error {
 
 // The tall stage plate, added to every plan (see layers()).
 export const STAGE_LAYER = { id: 'stage', kind: 'plate', stage: true, provider: 'aistudio-image', blend: 'normal',
-  prompt: 'Extend this exact album cover into a 3:4 portrait image. Keep the whole original cover unchanged in the '
-    + 'middle, full width, and continue its scene, background, lighting and colours naturally above and below it. '
-    + 'No borders, no frames, no new text, no letterboxing.' };
+  // The tall is its own scene (like Apple Music's tall artwork): the same photo recomposed for 3:4, subject bigger
+  // and centred, no title text, the world extended above and below. The scene draws it as the whole tall picture.
+  prompt: 'Recompose this exact album cover as a full-frame 3:4 portrait image (1080x1440). Same photo, same '
+    + 'subject, same faces, lighting and colours: keep the main subject unchanged, a little bigger and centred in '
+    + 'the middle of the frame. Remove ALL text, titles, names and logos (paint the background behind them). '
+    + 'Extend the scene naturally above and below (sky, wall, floor, a reflection, the same world) so the whole '
+    + 'frame is one picture. No borders, no frames, no bands, no letterboxing, no letters anywhere.' };
 
 export class Worker {
   constructor(queue, health) {
@@ -254,11 +258,9 @@ export class Worker {
         videoLen = Math.max(videoLen, p.duration || 0);
         layers.push({ ...common, type: 'video', file, align: { x: a.x, y: a.y, w: a.w, h: a.h } });
       } else if (l.stage) {
-        // Find the cover inside the 3:4 plate so the two meet without a seam; a plate that redrew the cover
-        // is still usable as a backdrop at the default placement (cover centred, full width).
-        const a = await alignVideo(file, ref).catch((e) => ({ err: Infinity, why: e.message }));
-        this.q.event(job.id, 'info', `tall stage aligned, error ${Math.round(a.err)}`);
-        const align = a.err < 60 ? { x: a.x, y: a.y, w: a.w, h: a.h } : { x: 0, y: 0.125, w: 1, h: 0.75 };
+        // The plate is a recomposed 3:4 picture (subject bigger, no text), not the cover plus margins: it fills
+        // the whole tall frame. Aligning it on the cover would zoom it to the old framing.
+        const align = { x: 0, y: 0.125, w: 1, h: 0.75 };
         layers.push({ ...common, type: 'image', file, stage: true, align });
       } else {
         layers.push({ ...common, type: 'image', file });

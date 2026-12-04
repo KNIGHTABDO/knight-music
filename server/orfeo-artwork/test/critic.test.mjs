@@ -34,3 +34,15 @@ test('judge: generic, off-album and repeat cap the score; just the cover moving 
   assert.equal(judge({ score: 9, just_cover_moving: true }).score, 3);
   assert.equal(judge({ score: 9 }, { dead: true, hard: ['x'] }).score, 3);
 });
+
+test('framingProblems: bands, pasted square and plain crop fail; a real 3:4 scene passes', async () => {
+  const { framingProblems } = await import('../src/critic.mjs');
+  const w = 54, h = 72;
+  const scene = (f) => { const b = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) b[y * w + x] = f(x, y); return b; };
+  const real = scene((x, y) => 60 + ((x * 7 + y * 5) % 40) + y);                          // textured all the way, smooth rows
+  assert.deepEqual(framingProblems(real, null, w, h), []);
+  const bands = scene((x, y) => (y < 9 || y >= 63 ? 0 : 60 + ((x * 7 + y * 5) % 40)));
+  const p = framingProblems(bands, null, w, h);
+  assert.ok(p.some((s) => /black band/.test(s)) && p.some((s) => /hard horizontal edge/.test(s)));
+  assert.ok(framingProblems(real, real, w, h).some((s) => /cropped in the middle/.test(s)));
+});
