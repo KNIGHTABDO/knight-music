@@ -29,7 +29,7 @@ final class LivingBackgroundSettings {
         var lightFloor: Double {
             switch self {
             case .subtle: 0.74
-            case .normal: 0.66
+            case .normal: 0.64
             case .vivid: 0.60
             }
         }

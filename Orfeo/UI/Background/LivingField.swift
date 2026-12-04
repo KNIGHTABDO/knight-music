@@ -71,9 +71,9 @@ enum LivingField {
             let rank = n > 1 ? Double(index) / Double(n - 1) : 0.5
             if light {
                 l = intensity.lightFloor + 0.20 * (0.5 * rank + 0.5 * min(1, max(0, (l - 0.16) / 0.5)))
-                if chromatic { s = max(s, 0.62) }
+                if chromatic { s = max(s, 0.70) }
             } else {
-                l = 0.20 + 0.36 * (0.5 * rank + 0.5 * min(1, max(0, (l - 0.16) / 0.5)))
+                l = 0.18 + 0.32 * (0.5 * rank + 0.5 * min(1, max(0, (l - 0.16) / 0.5)))
             }
             let (r, g, b) = CoverPalette.rgb(h, s, l)
             return SIMD3(Float(r), Float(g), Float(b))

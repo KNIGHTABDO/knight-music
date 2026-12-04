@@ -41,7 +41,7 @@ struct LivingBackground: View {
         let toColors = LivingField.adjust(target, intensity: settings.intensity, light: light)
         let fromColors = from.map { LivingField.adjust($0, intensity: settings.intensity, light: light) }
         // Content screens carry red accent text and rows over the field, so they get a darker field than the player.
-        let dim = light ? 1.0 : settings.intensity.dim * (isPlayerSurface ? 1 : 0.8)
+        let dim = light ? 1.0 : settings.intensity.dim * (isPlayerSurface ? 1 : 0.7)
         let look = LivingField.Look(dim: Float(dim), breath: reduceMotion ? 0 : 1)
         let speed = settings.speed.multiplier
 
