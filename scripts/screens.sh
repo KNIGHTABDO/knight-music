@@ -44,7 +44,7 @@ run_device() {
     local tag=""; [ "$look" = light ] && tag="light-"
     for s in "${SCREENS[@]}"; do
       xcrun simctl terminate "$udid" $BUNDLE 2>/dev/null
-      xcrun simctl launch "$udid" $BUNDLE -KMDemo YES -KMAnimateBackground YES -KMScreen "$s" >/dev/null
+      xcrun simctl launch "$udid" $BUNDLE -KMDemo YES -KMAnimateBackground YES -KMAppearance "$look" -KMScreen "$s" >/dev/null
       # Routing runs only after the demo sync finishes, and the demo server is sometimes slow.
       sleep "$([ -n "$QUICK" ] && echo 20 || echo 9)"
       xcrun simctl io "$udid" screenshot "$OUT/${label}-${tag}${s}.png" >/dev/null 2>&1 && echo "shot $label-$tag$s"

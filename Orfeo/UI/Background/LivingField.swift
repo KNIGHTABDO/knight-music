@@ -41,9 +41,9 @@ enum LivingField {
                 var weight: Float = 0.12
                 for i in 1..<min(5, c.count) {
                     let f = Float(i)
-                    // Orbits of ~20–30 s at Normal speed: you see a blob travel within 2–3 s.
-                    let o = SIMD2(0.5 * a + 0.42 * a * sin(t * (0.16 + f * 0.035) + f * 1.9),
-                                  0.5 + 0.40 * cos(t * (0.13 + f * 0.03) + f * 2.6))
+                    // Orbits of ~15–25 s at Normal speed: you see a blob travel within 2–3 s.
+                    let o = SIMD2(0.5 * a + 0.42 * a * sin(t * (0.20 + f * 0.04) + f * 1.9),
+                                  0.5 + 0.40 * cos(t * (0.17 + f * 0.035) + f * 2.6))
                     let r = 0.52 * (1 + look.breath * 0.18 * sin(t * 0.7 + f * 1.4))
                     let d = simd_length(p - o) / r
                     let k = exp(-d * d * 2.0)

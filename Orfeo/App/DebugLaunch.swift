@@ -5,6 +5,17 @@ import SwiftUI
 /// Screenshot mode for CI (scripts/screens.sh): `-KMDemo YES -KMScreen <name>`.
 /// Logs into demo.navidrome.org, waits for the first sync and exposes the requested screen. Inert in normal launches.
 enum DebugLaunch {
+    /// CI screenshots only (`-KMDemo YES -KMAppearance light|dark`): shoot both appearances whatever the Look says.
+    static let appearanceOverride: ColorScheme? = {
+        let d = UserDefaults.standard
+        guard d.bool(forKey: "KMDemo") else { return nil }
+        switch d.string(forKey: "KMAppearance") {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }()
+
     static var isDemo: Bool { UserDefaults.standard.bool(forKey: "KMDemo") }
     static var screen: String? { UserDefaults.standard.string(forKey: "KMScreen") }
     static let demoServer = URL(string: "https://demo.navidrome.org")!

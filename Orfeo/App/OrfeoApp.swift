@@ -89,7 +89,7 @@ struct OrfeoApp: App {
                 .environment(LookStore.shared)
                 .fontDesign(LookStore.shared.current.typeface.design)
                 .fontWidth(LookStore.shared.current.typeWidth.width)
-                .preferredColorScheme(LookStore.shared.current.appearance.colorScheme)
+                .preferredColorScheme(DebugLaunch.appearanceOverride ?? LookStore.shared.current.appearance.colorScheme)
 
                 .task { app.startIfNeeded() }
         }
