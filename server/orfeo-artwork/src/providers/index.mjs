@@ -40,6 +40,8 @@ export function safePrompt(prompt) {
 export async function makeLayer({ queue, health, jobId, layer, reference, outFile, tall = false, signal, deadline }) {
   let blocked = false;   // a policy block moves on to the next provider with a safer prompt; never retries the same one
   for (const p of ladderFor(layer.kind, layer.provider)) {
+    // The tall stage must be a real picture: a code stand-in is an opaque cover drawn over every effect.
+    if (p === code && layer.stage) break;
     if (p !== code && !health.providerUp(p.name)) continue;
     let leaveProvider = false;
     for (const account of p.accounts()) {
@@ -68,5 +70,5 @@ export async function makeLayer({ queue, health, jobId, layer, reference, outFil
       }
     }
   }
-  throw new Error('no rung could make the layer');   // unreachable: the code rung never fails
+  throw new Error('no rung could make the layer');   // only a stage gets here: it has no code rung
 }

@@ -245,6 +245,11 @@ export class Worker {
       const common = { id: l.id, blend: l.blend || 'normal', opacity: l.opacity ?? 1, kind: l.kind };
       if (l.mask) common.mask = l.mask;
       if (l.params?.bpm) bpms.push(Number(l.params.bpm));
+      if (l.stage && !/\.(png|jpe?g|webp)$/i.test(file)) {
+        // An older stage made by the code fallback is an opaque cover: drawn last it hid every effect.
+        this.q.event(job.id, 'warn', 'tall stage is not a picture: skipped, the tall output is a crop');
+        continue;
+      }
       if (file.endsWith('.code.json')) {
         const c = JSON.parse(fs.readFileSync(file, 'utf8'));
         const code = c.effect === 'custom' ? { code: l.code || c.code } : {};
